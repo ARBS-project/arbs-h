@@ -22,6 +22,8 @@ const port = Number(args.port ?? 5180);
 
 const initial = () => ({
   offline: false,
+  // H032 follow-up (O2): GET /api/config answers 500 (the settings cannot be read).
+  configReadFail: false,
   auth: { authenticated: true, credentials_configured: true, login_required: false },
   config: {
     controller: 'enabled',
@@ -256,7 +258,10 @@ const server = createServer(async (req, res) => {
     if (!summary) return json(res, { status: false }, 404);
     return json(res, { ...summary, samples: samples(uuid), events: [], total_samples: 6, history_status: { available: true } });
   }
-  if (p === '/api/config' && m === 'GET') return json(res, { status: true, platform: 'windows', version: '0.3.2', ...state.config });
+  if (p === '/api/config' && m === 'GET') {
+    if (state.configReadFail) return json(res, { status: false, error: 'mock: config read fails' }, 500);
+    return json(res, { status: true, platform: 'windows', version: '0.3.2', ...state.config });
+  }
   if (p === '/api/config' && m === 'PATCH') {
     const patch = await body(req);
     const config = { ...state.config, ...patch };

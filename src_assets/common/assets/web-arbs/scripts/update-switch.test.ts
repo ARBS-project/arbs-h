@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { DEFAULTS, patchBody, readSettings, serialize, SETTING_KEYS } from '../logic/config.ts';
+import { autoUpdateCheck, fetchUpdateReleases, type AutoCheckSettings } from '../utils/updates.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const read = (p: string) => readFileSync(join(root, p), 'utf8');
@@ -31,8 +32,8 @@ test('setting: missing = on (0.3.1 behaviour), enabled/disabled like the other s
 test('status page: automatic check only when on; off = state "off", no fetch, "지금 확인" asks once', () => {
   const view = read('views/StatusView.vue');
   const auto = /async function autoCheck\(\)[\s\S]*?\n\}/.exec(view)?.[0] ?? '';
-  assert.match(auto, /if \(settings\.loaded && !settings\.original\.arbs_webui_update_check\) \{\s*updateState\.value = 'off';\s*return;\s*\}/);
-  assert.match(auto, /await checkUpdates\(\);/);
+  // O2: the decision is utils/updates.ts autoUpdateCheck (tested below with a counted fetch)
+  assert.match(auto, /if \(\(await autoUpdateCheck\(settings, checkUpdates\)\) === 'off'\) updateState\.value = 'off';/);
   const mounted = /onMounted\(\(\) => \{[\s\S]*?\}\);/.exec(view)?.[0] ?? '';
   assert.match(mounted, /void autoCheck\(\);/);
   assert.doesNotMatch(mounted, /checkUpdates\(\)/, 'no direct check on open');
@@ -61,4 +62,83 @@ test('server: the key is a WebUI-only option (no "Unrecognized configurable opti
   const block = /for \(const auto \*ui_only_key : \{([\s\S]*?)\}\)/.exec(cpp)?.[1] ?? '';
   assert.match(block, /"arbs_webui_update_check",/);
   assert.match(block, /"arbs_webui_default",/);
+});
+
+// H032 follow-up O2: GitHub requests counted through the real fetchUpdateReleases (fetch replaced by a counter).
+// open = autoUpdateCheck(settings, check); "지금 확인" = check() once (the button calls checkUpdates directly).
+async function githubCount(run: (check: () => Promise<void>) => Promise<unknown>): Promise<number> {
+  const saved = globalThis.fetch;
+  let count = 0;
+  globalThis.fetch = (async (input: unknown) => {
+    if (String(input).startsWith('https://api.github.com/')) count++;
+    return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  try {
+    await run(async () => {
+      await fetchUpdateReleases(new AbortController().signal);
+    });
+  } finally {
+    globalThis.fetch = saved;
+  }
+  return count;
+}
+function store(config: Record<string, unknown> | 'read-fails'): AutoCheckSettings & { loads: number } {
+  const s = {
+    loaded: false,
+    loads: 0,
+    original: { ...DEFAULTS },
+    async load() {
+      s.loads++;
+      if (config === 'read-fails') return; // settings store: catch -> loaded stays false, original stays DEFAULTS (on)
+      s.original = readSettings(config);
+      s.loaded = true;
+    },
+  };
+  return s;
+}
+
+test('O2: /api/config read fails -> no GitHub request on open (treated as off), even though DEFAULTS say on', async () => {
+  const s = store('read-fails');
+  let result: unknown;
+  assert.equal(await githubCount(async (check) => (result = await autoUpdateCheck(s, check))), 0);
+  assert.equal(result, 'off');
+  assert.equal(s.loads, 1);
+  assert.equal(s.original.arbs_webui_update_check, true, 'the default alone must not start a request');
+});
+
+test('O2: key missing -> 1 request on open; enabled -> 1; disabled -> 0', async () => {
+  const cases: [Record<string, unknown>, number, string][] = [
+    [{}, 1, 'checked'],
+    [{ arbs_webui_update_check: 'enabled' }, 1, 'checked'],
+    [{ arbs_webui_update_check: 'disabled' }, 0, 'off'],
+  ];
+  for (const [config, expected, state] of cases) {
+    let result: unknown;
+    assert.equal(await githubCount(async (check) => (result = await autoUpdateCheck(store(config), check))), expected, JSON.stringify(config));
+    assert.equal(result, state);
+  }
+});
+
+test('O2: settings already loaded are not read again', async () => {
+  const s = store({ arbs_webui_update_check: 'disabled' });
+  await s.load();
+  assert.equal(await githubCount((check) => autoUpdateCheck(s, check)), 0);
+  assert.equal(s.loads, 1);
+});
+
+test('O2: "지금 확인" asks GitHub exactly once (switch off, or config read failed)', async () => {
+  const configs: (Record<string, unknown> | 'read-fails')[] = [{ arbs_webui_update_check: 'disabled' }, 'read-fails'];
+  for (const config of configs) {
+    const s = store(config);
+    const count = await githubCount(async (check) => {
+      assert.equal(await autoUpdateCheck(s, check), 'off');
+      await check(); // the button
+    });
+    assert.equal(count, 1, JSON.stringify(config));
+  }
+  // the button is wired straight to checkUpdates (no switch / config gate in front of it)
+  const view = read('views/StatusView.vue');
+  const manual = /async function checkUpdates\(\)[\s\S]*?\n\}/.exec(view)?.[0] ?? '';
+  assert.doesNotMatch(manual, /arbs_webui_update_check/);
+  assert.equal((manual.match(/fetchUpdateReleases\(/g) ?? []).length, 1);
 });

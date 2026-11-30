@@ -1227,6 +1227,30 @@ try {
       await page.goto(`${base}${path}`);
       await page.waitForSelector('.page');
       await page.waitForTimeout(500);
+      if (name === 'status') {
+        // H032 follow-up O3: "Odin 2 Portal · 1920×1080 · ..." (was "Odin 2 Portal1920×1080"): text and a visible gap
+        // between the end of the name and the separator glyph.
+        const row = await page.evaluate(() => {
+          const span = document.querySelector('[data-feature="H-STAT-05"] .list__row > span');
+          const detail = span?.querySelector('[data-session-detail]');
+          const textNode = detail?.firstChild;
+          if (!span || !textNode) return null;
+          const dot = textNode.textContent.indexOf('·');
+          const range = document.createRange();
+          range.setStart(textNode, dot);
+          range.setEnd(textNode, dot + 1);
+          return {
+            text: span.textContent.replace(/\s+/g, ' ').trim(),
+            gap: range.getBoundingClientRect().left - span.querySelector('strong').getBoundingClientRect().right,
+          };
+        });
+        results.h032.sessionRow = { ...(results.h032.sessionRow ?? {}), [`${theme}${tag}`]: row };
+        check(
+          `H032 O3 status-${theme}${tag}: session line "Odin 2 Portal · 1920×1080 · …" with a gap before the separator`,
+          !!row && row.text.startsWith('Odin 2 Portal · 1920×1080 · ') && row.gap >= 2,
+          JSON.stringify(row),
+        );
+      }
       // every grid: cards in one row have the same top and height; width = 1/1, 1/2 or 1/3 of the row (one column narrow)
       const grids = await page.evaluate(() =>
         [...document.querySelectorAll('.grid')].map((g) => {
@@ -1349,13 +1373,16 @@ try {
   }
 
   // update check switch: GitHub requests counted in the browser (D6)
+  // H032 follow-up O2: 'readfail' = GET /api/config fails -> treated as off (0 on open, "지금 확인" = 1).
   for (const [setting, name] of [
     [undefined, 'missing'],
     ['enabled', 'on'],
     ['disabled', 'off'],
+    [undefined, 'readfail'],
   ]) {
     await mock({ reset: true });
     if (setting) await mock({ config: { arbs_webui_update_check: setting } });
+    if (name === 'readfail') await mock({ configReadFail: true });
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ko-KR' });
     let github = 0;
     const outside = [];
@@ -1374,14 +1401,16 @@ try {
     const onOpen = github;
     const offShown = await page.isVisible('[data-update-off]');
     const label = (await page.locator('[data-action="update-check"] .swap__item:not(.swap__item--off)').textContent()).trim();
-    if (name === 'off') {
-      check('H032 update check off: no GitHub request when the status page opens', onOpen === 0, String(onOpen));
-      check('H032 update check off: "업데이트 확인 꺼짐" + "지금 확인"', offShown && label === '지금 확인', `${offShown} ${label}`);
-      await shot(page, 'H032-status-update-off-light', '/arbs/', async (p) => p.waitForSelector('[data-update-off]'));
+    if (name === 'off' || name === 'readfail') {
+      check(`H032 update check ${name}: no GitHub request when the status page opens`, onOpen === 0, String(onOpen));
+      check(`H032 update check ${name}: "업데이트 확인 꺼짐" + "지금 확인"`, offShown && label === '지금 확인', `${offShown} ${label}`);
+      await shot(page, name === 'off' ? 'H032-status-update-off-light' : 'H032-status-update-readfail-light', '/arbs/', async (p) =>
+        p.waitForSelector('[data-update-off]'),
+      );
       github = 0;
       await page.click('[data-action="update-check"]');
       await page.waitForTimeout(1000);
-      check('H032 update check off: "지금 확인" asks GitHub exactly once', github === 1, String(github));
+      check(`H032 update check ${name}: "지금 확인" asks GitHub exactly once`, github === 1, String(github));
     } else {
       check(`H032 update check ${name}: one GitHub request when the status page opens (0.3.1 behaviour)`, onOpen === 1 && !offShown && label === '업데이트 확인', `${onOpen} ${offShown} ${label}`);
     }

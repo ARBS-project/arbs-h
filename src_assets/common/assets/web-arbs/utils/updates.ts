@@ -271,3 +271,20 @@ export function dismissUpdate(storage: Pick<Storage, 'getItem' | 'setItem'>, tag
     /* Storage may be disabled in a private browser. */
   }
 }
+
+/**
+ * H032 O2: the status page's automatic check when it opens. `check` (the one GitHub request path) runs only when the
+ * server settings were read and the switch is on (missing key = on). If GET /api/config fails, nothing is read, so the
+ * page treats it as off: no GitHub request until "지금 확인" is pressed (that button calls `check` directly, once).
+ */
+export interface AutoCheckSettings {
+  loaded: boolean;
+  load(): Promise<void>;
+  original: { arbs_webui_update_check: boolean };
+}
+export async function autoUpdateCheck(settings: AutoCheckSettings, check: () => Promise<void>): Promise<'checked' | 'off'> {
+  if (!settings.loaded) await settings.load();
+  if (!settings.loaded || !settings.original.arbs_webui_update_check) return 'off';
+  await check();
+  return 'checked';
+}

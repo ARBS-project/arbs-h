@@ -3,7 +3,8 @@
 // H-V2OV-02/04/09, H-V2STAT-04, H-V2MNT-02.
 // 0.3.2 (H032): the two top cards are the same height (button rows at the bottom), help under buttons (ActionRow), and
 // the browser update check follows the server setting arbs_webui_update_check (off = no GitHub request at all until
-// "지금 확인" is pressed, then exactly one).
+// "지금 확인" is pressed, then exactly one). H032 follow-up (O2): if /api/config cannot be read, the page treats it as off
+// (no GitHub request on open, "지금 확인" still asks once). O3: " · " between the device name and the resolution.
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
@@ -11,13 +12,20 @@ import { apiDelete, apiGet, apiPost } from '@/api/client';
 import ActionRow from '@/components/ActionRow.vue';
 import SwapText from '@/components/SwapText.vue';
 import { fatalLines } from '@/logic/logs';
+import { sessionLineDetail } from '@/logic/stats';
 import { runningReason } from '@/logic/rules';
 import { useHostStore } from '@/stores/host';
 import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import type { ChangelogEntry } from '@/utils/changelog';
 import { ISSUES_NEW_PAGE, RELEASES_PAGE } from '@/utils/repo';
-import { dismissedUpdate, dismissUpdate, fetchUpdateReleases, selectAvailableUpdate } from '@/utils/updates';
+import {
+  autoUpdateCheck,
+  dismissedUpdate,
+  dismissUpdate,
+  fetchUpdateReleases,
+  selectAvailableUpdate,
+} from '@/utils/updates';
 
 const { t } = useI18n();
 const host = useHostStore();
@@ -163,14 +171,12 @@ async function stopWebrtc(id: string): Promise<void> {
   }
 }
 
-/** H032 §4: automatic check only when the setting is on (missing = on). Off: nothing is fetched, "지금 확인" only. */
+/**
+ * H032 §4: automatic check only when the setting is on (missing = on). Off: nothing is fetched, "지금 확인" only.
+ * O2: a failed /api/config read counts as off (utils/updates.ts autoUpdateCheck).
+ */
 async function autoCheck(): Promise<void> {
-  if (!settings.loaded) await settings.load();
-  if (settings.loaded && !settings.original.arbs_webui_update_check) {
-    updateState.value = 'off';
-    return;
-  }
-  await checkUpdates();
+  if ((await autoUpdateCheck(settings, checkUpdates)) === 'off') updateState.value = 'off';
 }
 
 onMounted(() => {
@@ -297,7 +303,7 @@ onMounted(() => {
           <li v-for="s in rtsp" :key="s.uuid" class="list__row">
             <span>
               <strong>{{ s.device_name || 'Moonlight' }}</strong>
-              <small class="muted"> {{ s.width }}×{{ s.height }} · {{ s.fps }} fps · {{ s.codec }}</small>
+              <small class="muted" data-session-detail>{{ sessionLineDetail(s) }}</small>
             </span>
             <button class="button button--danger" type="button" :disabled="stopping === 'rtsp'" @click="stopRtsp()">
               {{ t('status.stop_stream') }}
@@ -306,7 +312,7 @@ onMounted(() => {
           <li v-for="s in webrtc" :key="s.id" class="list__row">
             <span>
               <strong>WebRTC</strong>
-              <small class="muted"> {{ s.width }}×{{ s.height }} · {{ s.fps }} fps · {{ s.codec }}</small>
+              <small class="muted" data-session-detail>{{ sessionLineDetail(s) }}</small>
             </span>
             <button class="button button--danger" type="button" :disabled="stopping === s.id" @click="stopWebrtc(s.id || '')">
               {{ t('status.stop_stream') }}

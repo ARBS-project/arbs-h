@@ -259,3 +259,12 @@ export function splitDuration(seconds: number | null): { h: number; m: number; s
 export function codecText(s: { codec: string; hdr: boolean; yuv444: boolean }): string {
   return [s.codec || '', s.hdr ? 'HDR' : '', s.yuv444 ? '4:4:4' : ''].filter(Boolean).join(' · ');
 }
+
+/**
+ * H032 O3: the status page session line after the device name, e.g. "Odin 2 Portal" + " · 1920×1080 · 60 fps · H.264".
+ * The " · " in front is part of the text (Vue drops a whitespace-only text node at the start of an element, which made
+ * "Odin 2 Portal1920×1080"). Same values as 0.3.1, only the separator in front is new.
+ */
+export function sessionLineDetail(s: { width?: number; height?: number; fps?: number; codec?: string }): string {
+  return ` · ${s.width}×${s.height} · ${s.fps} fps · ${s.codec}`;
+}

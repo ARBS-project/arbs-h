@@ -1,5 +1,6 @@
 // ARBS-H 0.2.1 (H021): statistics numbers from the existing API (logic/stats.ts).
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import {
@@ -17,6 +18,7 @@ import {
   num,
   pickLive,
   recentFrom,
+  sessionLineDetail,
   splitDuration,
   summarizeSamples,
   verdictGrade,
@@ -183,4 +185,16 @@ test('host usage (cpu, gpu, encoder %), formatting helpers', () => {
   assert.equal(splitDuration(null), null);
   assert.equal(codecText({ codec: 'HEVC', hdr: true, yuv444: false }), 'HEVC · HDR');
   assert.equal(codecText({ codec: 'H.264', hdr: false, yuv444: true }), 'H.264 · 4:4:4');
+});
+
+test('H032 O3: status session line has " · " between the device name and the resolution', () => {
+  assert.equal(sessionLineDetail({ width: 1920, height: 1080, fps: 60, codec: 'H.264' }), ' · 1920×1080 · 60 fps · H.264');
+  assert.equal(
+    'Odin 2 Portal' + sessionLineDetail({ width: 1920, height: 1080, fps: 60, codec: 'H.264' }),
+    'Odin 2 Portal · 1920×1080 · 60 fps · H.264',
+  );
+  const view = readFileSync(new URL('../views/StatusView.vue', import.meta.url), 'utf8');
+  // both rows (Moonlight / WebRTC) use it; no whitespace-only text at the start of the <small> any more
+  assert.equal((view.match(/<small class="muted" data-session-detail>\{\{ sessionLineDetail\(s\) \}\}<\/small>/g) ?? []).length, 2);
+  assert.doesNotMatch(view, /<small class="muted"> \{\{ s\.width \}\}/);
 });
