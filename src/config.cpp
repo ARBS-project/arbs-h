@@ -2454,6 +2454,9 @@ namespace config {
            // ARBS-H UI1b: default browser interface (arbs/classic/v2); confighttp getWebUi
            // reads it from the file per request (src/arbs_webui_route.h).
            "arbs_webui_default",
+           // ARBS-H 0.3.2 (H032): the ARBS WebUI status page asks GitHub for a newer release only when this
+           // is on (missing = on). Read by the browser only; the server's own check is update_check_interval.
+           "arbs_webui_update_check",
          }) {
       vars.erase(ui_only_key);
     }

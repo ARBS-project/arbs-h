@@ -129,3 +129,19 @@ TEST(ArbsConfigPatch, SerializeWritesOneLinePerEntry) {
   EXPECT_EQ(cp::serialize(one), "arbs_webui_default = classic\n");
   EXPECT_EQ(cp::serialize({}), "");
 }
+
+// ARBS-H 0.3.2 (H032 §4): the ARBS WebUI "update check" switch is stored like the other WebUI keys; turning it back on
+// can remove the line (missing = on, the 0.3.1 behaviour), and nothing else in the file changes.
+TEST(ArbsConfigPatch, StoresTheUpdateCheckSwitch) {
+  std::set<std::string> changed;
+  const auto off = patched(existing(), nlohmann::json {{"arbs_webui_update_check", "disabled"}}, &changed);
+  EXPECT_EQ(off.at("arbs_webui_update_check"), "disabled");
+  EXPECT_EQ(changed, (std::set<std::string> {"arbs_webui_update_check"}));
+  EXPECT_EQ(off.at("gamepad"), "usbip_ds5");
+  EXPECT_EQ(off.size(), 4u);
+
+  auto current = existing();
+  current["arbs_webui_update_check"] = "disabled";
+  EXPECT_EQ(patched(current, nlohmann::json {{"arbs_webui_update_check", "enabled"}}).at("arbs_webui_update_check"), "enabled");
+  EXPECT_FALSE(patched(current, nlohmann::json {{"arbs_webui_update_check", nullptr}}).contains("arbs_webui_update_check"));
+}

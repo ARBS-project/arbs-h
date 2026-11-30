@@ -5,3 +5,8 @@ Dockerfile text eol=lf
 *.sh text eol=lf
 # ARBS WebUI sources: LF everywhere so local and CI builds of /arbs/ are byte-identical
 src_assets/common/assets/web-arbs/** text eol=lf
+# H032 (0.3.2): Windows scripts and the Inno Setup file are CRLF in every checkout (local and CI installers the same)
+*.ps1 text eol=crlf
+*.iss text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf

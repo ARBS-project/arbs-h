@@ -5,10 +5,14 @@
 // H021: gamepad list = ARBS-confirmed types only (a hidden current value is shown as is, with a note),
 // trigger status h2b by default, "off" in the advanced part, "enabled" only when it is the current value.
 // Nothing here changes a value by itself; only the user's choice goes into the PATCH.
+// 0.3.2 (H032 §3-2): changing a switch or select never moves or re-wraps anything: the help under the gamepad type and
+// the trigger status keeps the height of its longest text (SwapText), the reason lines keep their place (ReasonText
+// choices + ok text), and the "restart needed" notes are always-visible help instead of boxes that appear.
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import ReasonText from '@/components/ReasonText.vue';
+import SwapText from '@/components/SwapText.vue';
 import { clampGain, gamepadOptions, isHiddenGamepad, triggerOptions, type TriggerStatus } from '@/logic/config';
 import { controllerOffReason, dualSenseReason } from '@/logic/rules';
 import { useSettingsStore } from '@/stores/settings';
@@ -24,8 +28,21 @@ const hiddenGamepad = computed(() => isHiddenGamepad(draft.value.gamepad));
 const triggers = computed(() => triggerOptions(draft.value.arbs_trigger_status));
 const triggerOff = computed(() => draft.value.arbs_trigger_status === 'disabled');
 const triggerOld = computed(() => draft.value.arbs_trigger_status === 'enabled');
-const triggerChanged = computed(() => settings.changed.includes('arbs_trigger_status'));
-const preciseChanged = computed(() => settings.changed.includes('arbs_enet_precise_time'));
+
+/** Help under the gamepad type: one text per listed type, or the "input off" reason (same place, same height). */
+const gamepadHelp = computed(() => [
+  ...options.value.map((g) => ({
+    key: g.value,
+    text: g.hidden ? t('controller.gamepad_help_hidden') : te(`gamepad_help.${g.value}`) ? t(`gamepad_help.${g.value}`) : '',
+  })),
+  { key: 'off', text: t('reason.controller_off'), reason: true },
+]);
+const gamepadHelpNow = computed(() => (offReason.value ? 'off' : draft.value.gamepad));
+/** Help under trigger status: the normal help, or the note for the old "enabled" value; the restart note always. */
+const triggerHelp = computed(() => [
+  { key: 'normal', text: `${t('controller.trigger_help')} ${t('controller.trigger_restart')}` },
+  { key: 'enabled', text: `${t('controller.trigger_enabled_note')} ${t('controller.trigger_restart')}` },
+]);
 
 function gamepadLabel(value: string, hidden: boolean): string {
   const name = te(`gamepad.${value}`) ? t(`gamepad.${value}`) : value;
@@ -73,7 +90,7 @@ function setGain(event: Event): void {
             class="input"
             :value="draft.gamepad"
             :disabled="!!offReason"
-            :aria-describedby="offReason ? 'reason-off-gamepad' : hiddenGamepad ? 'warn-gamepad help-gamepad' : 'help-gamepad'"
+            :aria-describedby="hiddenGamepad && !offReason ? 'warn-gamepad help-gamepad' : 'help-gamepad'"
             data-setting="gamepad"
             @change="settings.set('gamepad', ($event.target as HTMLSelectElement).value)"
           >
@@ -87,11 +104,8 @@ function setGain(event: Event): void {
               {{ gamepadLabel(g.value, g.hidden) }}
             </option>
           </select>
-          <small id="help-gamepad" class="muted" data-gamepad-help>
-            {{ hiddenGamepad ? t('controller.gamepad_help_hidden') : t(`gamepad_help.${draft.gamepad}`) }}
-          </small>
+          <SwapText id="help-gamepad" tag="small" class="muted" data-gamepad-help :current="gamepadHelpNow" :choices="gamepadHelp" />
         </label>
-        <ReasonText id="reason-off-gamepad" :reason="offReason" />
         <p v-if="hiddenGamepad" id="warn-gamepad" class="banner banner--warn" role="status" data-gamepad-warning>
           {{ t('controller.gamepad_warning') }}
         </p>
@@ -102,20 +116,25 @@ function setGain(event: Event): void {
             role="switch"
             :checked="draft.forward_rumble"
             :disabled="!!offReason"
-            :aria-describedby="offReason ? 'reason-off-gamepad' : undefined"
+            :aria-describedby="offReason ? 'help-gamepad' : 'help-rumble'"
             data-setting="forward_rumble"
             @change="settings.set('forward_rumble', ($event.target as HTMLInputElement).checked)"
           />
           <span>
             <strong>{{ t('controller.rumble') }}</strong>
-            <small class="muted">{{ t('controller.rumble_help') }}</small>
+            <small id="help-rumble" class="muted">{{ t('controller.rumble_help') }}</small>
           </span>
         </label>
       </section>
 
       <section class="card" data-card="C">
         <h2 class="card__title">{{ t('controller.dualsense') }}</h2>
-        <ReasonText id="reason-ds" :reason="dsReason" />
+        <ReasonText
+          id="reason-ds"
+          :reason="dsReason"
+          :choices="['reason.controller_off', 'reason.need_dualsense']"
+          ok="controller.ds_ok"
+        />
 
         <label class="field" data-feature="H-SET-204">
           <span>{{ t('controller.trigger') }}</span>
@@ -129,17 +148,19 @@ function setGain(event: Event): void {
           >
             <option v-for="v in triggers" :key="v" :value="v">{{ t(`controller.trigger_${v}`) }}</option>
           </select>
-          <small id="help-trigger" class="muted">{{ t('controller.trigger_help') }}</small>
+          <SwapText
+            id="help-trigger"
+            tag="small"
+            class="muted"
+            data-trigger-help
+            data-restart-hint
+            :current="triggerOld ? 'enabled' : 'normal'"
+            :choices="triggerHelp"
+          />
         </label>
-        <p v-if="triggerOld" class="banner banner--info" role="status" data-trigger-enabled-note>
-          {{ t('controller.trigger_enabled_note') }}
-        </p>
-        <p v-if="triggerChanged" class="banner banner--info" role="status" data-restart-hint>
-          {{ t('controller.trigger_restart') }}
-        </p>
 
         <label class="field" data-feature="H-SET-071">
-          <span>{{ t('controller.gain') }}: <strong>{{ draft.dualsense_haptics_gain.toFixed(1) }}</strong></span>
+          <span>{{ t('controller.gain') }}: <strong class="num">{{ draft.dualsense_haptics_gain.toFixed(1) }}</strong></span>
           <input
             type="range"
             min="0"
@@ -186,10 +207,9 @@ function setGain(event: Event): void {
             />
             <span>
               <strong>{{ t('controller.precise') }}</strong>
-              <small class="muted">{{ t('controller.precise_help') }}</small>
+              <small class="muted" data-precise-help>{{ t('controller.precise_help') }} {{ t('controller.precise_restart') }}</small>
             </span>
           </label>
-          <p v-if="preciseChanged" class="banner banner--info" role="status">{{ t('controller.precise_restart') }}</p>
         </details>
       </section>
     </div>

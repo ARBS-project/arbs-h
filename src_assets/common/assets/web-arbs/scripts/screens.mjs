@@ -6,6 +6,9 @@
 // NET2 (0.3.0): remote access wizard (all steps light/dark, 390 px), hiding, blocks, port change, drawer + save bar.
 // H031 (0.3.1): hold-to-show with a real mouse / touch / keyboard, 3b router only, 4 outside value (router answer or
 // typed, documentation address 203.0.113.7 only), 5 finish summary, no setting key names, ARBS icon on the web screens.
+// H032 (0.3.2): "보기 / 가리기" toggle (click, keyboard, tap; hidden again on step move, background, leaving the page),
+// the user's three places after the fix, card sizes and same-row heights on every page, the remote access notice and
+// step badges, the update check switch (GitHub requests counted: 0 when off). Layout stability: scripts/layout.mjs.
 // Usage: node scripts/screens.mjs --base http://127.0.0.1:5180 --out <dir>
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -35,6 +38,16 @@ function check(name, pass, detail = '') {
 }
 
 const releases = [
+  {
+    tag_name: 'v0.3.2',
+    name: 'ARBS-H 0.3.2',
+    draft: false,
+    prerelease: false,
+    html_url: 'https://github.com/arbs-project/arbs-h/releases/tag/v0.3.2',
+    body: 'mock',
+    published_at: '2026-11-30T00:00:00Z',
+    assets: [{ name: 'arbs-h-0.3.2-setup.exe', state: 'uploaded', size: 1000 }],
+  },
   {
     tag_name: 'v0.3.1',
     name: 'ARBS-H 0.3.1',
@@ -246,7 +259,11 @@ try {
     const ctx = await context(browser, theme, { width: 390, height: 844 });
     const page = await ctx.newPage();
     await shot(page, `N-status-390-${theme}`, '/arbs/');
-    const columns = await page.evaluate(() => getComputedStyle(document.querySelector('.grid')).gridTemplateColumns.split(' ').length);
+    // H032: the grid keeps its 6 tracks, every card spans all of them below 860px
+    const columns = await page.evaluate(() => {
+      const g = document.querySelector('.grid').getBoundingClientRect();
+      return new Set([...document.querySelectorAll('.grid > *')].map((c) => `${Math.round(c.getBoundingClientRect().left - g.left)}/${Math.round(c.getBoundingClientRect().width - g.width)}`)).size;
+    });
     check(`${theme} 390px: one card column`, columns === 1, `columns=${columns}`);
     await shot(page, `N-controller-390-${theme}`, '/arbs/controller', async (p) => {
       await p.click('.topbar__menu');
@@ -283,7 +300,7 @@ try {
     );
     check(`${theme}: vhf_xbox disables trigger status`, await page.isDisabled('[data-setting="arbs_trigger_status"]'));
     check(`${theme}: vhf_xbox reason text`, (await page.textContent('#reason-ds'))?.includes('DualSense로 연결될 때만 적용됩니다(usbip_ds5 권장)'));
-    check(`${theme}: enabled shown with h2b note`, (await page.inputValue('[data-setting="arbs_trigger_status"]')) === 'enabled' && (await page.isVisible('[data-trigger-enabled-note]')));
+    check(`${theme}: enabled shown with h2b note`, (await page.inputValue('[data-setting="arbs_trigger_status"]')) === 'enabled' && (await page.isVisible('[data-trigger-help] [data-swap="enabled"]')));
     check(`${theme}: nothing changed by showing a hidden value`, await page.isDisabled('[data-save]'));
 
     await mock({ config: { gamepad: 'vhf_ds5', arbs_trigger_status: 'h2b' } });
@@ -533,18 +550,17 @@ try {
     await step(page, '3a');
     check('NET2 3a port 45989: hidden address + :45989', (await page.textContent('[data-tailnet] [data-address]')).trim() === `${MASK}:45989`);
     check('NET2 3a port 45989: ":port" note shown', await page.isVisible('[data-port-suffix]'));
-    const rv = await page.locator('[data-tailnet] [data-reveal]').boundingBox();
-    await page.mouse.move(rv.x + 6, rv.y + rv.height / 2);
-    await page.mouse.down();
-    await page.waitForTimeout(150);
+    // H032 §1: one click shows, the next click hides (the 0.3.1 press-and-hold is gone).
+    await page.click('[data-tailnet] [data-reveal]');
+    await page.waitForTimeout(100);
     const shownText = (await page.textContent('[data-tailnet] [data-address]')).trim();
-    check('NET2 3a reveal while pressed shows the example form 100.x.y.z:45989', shownText === '100.x.y.z:45989', shownText);
+    check('NET2 3a "보기" click shows the example form 100.x.y.z:45989', shownText === '100.x.y.z:45989', shownText);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: join(out, 'NET2-step3a-reveal-example-light.png'), fullPage: true });
     results.shots.push({ name: 'NET2-step3a-reveal-example-light', path: '/arbs/remote?step=3a', file: 'NET2-step3a-reveal-example-light.png' });
-    await page.mouse.up();
+    await page.click('[data-tailnet] [data-reveal]');
     await page.waitForTimeout(100);
-    check('NET2 3a released: hidden again', (await page.textContent('[data-tailnet] [data-address]')).trim() === `${MASK}:45989`);
+    check('NET2 3a second click: hidden again', (await page.textContent('[data-tailnet] [data-address]')).trim() === `${MASK}:45989`);
     try {
       await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
       await page.click('[data-copy]');
@@ -685,32 +701,28 @@ try {
       results.shots.push({ name: `${name}-viewport`, path: new URL(page.url()).pathname, file: `${name}-viewport.png` });
     }
   }
-  /** Real mouse press on a "보기": returns the shown text after 150 ms, after an 80 px drag, after letting go. */
-  async function mouseHold(page, row, where = 'left') {
+  /** H032 §1: real mouse click on a row's "보기 / 가리기": text, aria-pressed, label, and whether the buttons stayed put. */
+  async function toggle(page, row) {
     const btn = page.locator(`${row} [data-reveal]`).first();
     await btn.scrollIntoViewIfNeeded();
     const box = await btn.boundingBox();
-    const x = where === 'left' ? box.x + 5 : box.x + box.width / 2;
-    const y = box.y + box.height / 2;
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.waitForTimeout(150);
-    const during = (await page.textContent(`${row} [data-address]`)).trim();
+    const copy = page.locator(`${row} [data-copy]`);
+    const copyBox = (await copy.count()) ? await copy.boundingBox() : null;
+    await page.mouse.click(box.x + 5, box.y + box.height / 2);
+    await page.waitForTimeout(120);
     const moved = await btn.boundingBox();
-    await page.mouse.move(x + 80, y + 30, { steps: 4 });
-    await page.waitForTimeout(100);
-    const dragged = (await page.textContent(`${row} [data-address]`)).trim();
+    const copyMoved = copyBox ? await copy.boundingBox() : null;
     return {
-      during,
-      dragged,
-      sameSpot: Math.round(moved.x) === Math.round(box.x) && Math.round(moved.y) === Math.round(box.y),
-      release: async () => {
-        await page.mouse.up();
-        await page.waitForTimeout(120);
-        return (await page.textContent(`${row} [data-address]`)).trim();
-      },
+      text: (await page.textContent(`${row} [data-address]`)).trim(),
+      pressed: await btn.getAttribute('aria-pressed'),
+      label: (await btn.evaluate((b) => b.querySelector('.swap__item:not(.swap__item--off)')?.textContent ?? '')).trim(),
+      sameSpot:
+        Math.round(moved.x) === Math.round(box.x) &&
+        Math.round(moved.width) === Math.round(box.width) &&
+        (!copyBox || Math.round(copyMoved.x) === Math.round(copyBox.x)),
     };
   }
+  const shownNow = async (page, row) => (await page.textContent(`${row} [data-address]`)).trim();
   function trackRequests(ctx) {
     ctx.on('request', (r) => {
       const u = new URL(r.url());
@@ -796,63 +808,61 @@ try {
     await page.waitForSelector('[data-wan-state="ok"]');
     const calls1 = (await last()).routerWanCalls;
     check('H031 4: one router question on entering step 4', calls1 === 1, String(calls1));
-    // F1 mouse, pressed near the left edge (the 0.3.0 failure spot)
-    let h = await mouseHold(page, '[data-outside-value]', 'left');
-    check('H031 F1 mouse: shown while pressed (150 ms)', h.during === `${DOC}:45989`, h.during);
-    check('H031 F1 mouse: the button does not move when the value shows', h.sameSpot);
-    check('H031 F1 mouse: still shown after dragging 80 px off the button', h.dragged === `${DOC}:45989`, h.dragged);
+    // H032 §1 toggle with the real mouse (near the left edge, the 0.3.0 failure spot)
+    let h = await toggle(page, '[data-outside-value]');
+    check('H032 toggle: one click shows the value', h.text === `${DOC}:45989`, h.text);
+    check('H032 toggle: aria-pressed true and the label says 가리기', h.pressed === 'true' && h.label === '가리기', `${h.pressed} ${h.label}`);
+    check('H032 toggle: neither the button nor the copy button moves', h.sameSpot);
+    await page.mouse.move(5, 5);
+    await page.waitForTimeout(300);
+    check('H032 toggle: stays shown without holding (mouse moved away)', (await shownNow(page, '[data-outside-value]')) === `${DOC}:45989`);
     await page.screenshot({ path: join(out, 'H031-step4-reveal-example-light.png'), fullPage: false });
     results.shots.push({ name: 'H031-step4-reveal-example-light', path: '/arbs/remote?step=4', file: 'H031-step4-reveal-example-light.png' });
-    let after = await h.release();
-    check('H031 F1 mouse: hidden after letting go', after === `${MASK}:45989`, after);
-    for (const row of ['[data-wan-address]']) {
-      h = await mouseHold(page, row, 'center');
-      check(`H031 F1 mouse ${row}: shown while pressed`, h.during === DOC, h.during);
-      after = await h.release();
-      check(`H031 F1 mouse ${row}: hidden after letting go`, after === MASK, after);
-    }
-    // each row keeps its own state: pressing one does not show the other
-    {
-      const b = await page.locator('[data-wan-address] [data-reveal]').boundingBox();
-      await page.mouse.move(b.x + 5, b.y + b.height / 2);
-      await page.mouse.down();
-      await page.waitForTimeout(120);
-      check('H031 F1: rows are independent', (await page.textContent('[data-outside-value] [data-address]')).trim() === `${MASK}:45989`);
-      await page.mouse.up();
-    }
-    // right button: nothing shown, context menu blocked
-    await page.evaluate(() => {
-      window.__cm = [];
-      window.addEventListener('contextmenu', (e) => window.__cm.push(e.defaultPrevented));
-    });
+    h = await toggle(page, '[data-outside-value]');
+    check('H032 toggle: the next click hides it, aria-pressed false, label 보기', h.text === `${MASK}:45989` && h.pressed === 'false' && h.label === '보기', `${h.text} ${h.pressed} ${h.label}`);
+    // each row keeps its own state
+    h = await toggle(page, '[data-wan-address]');
+    check('H032 toggle [data-wan-address]: shown by its own button', h.text === DOC, h.text);
+    check('H032 toggle: rows are independent', (await shownNow(page, '[data-outside-value]')) === `${MASK}:45989`);
+    await toggle(page, '[data-wan-address]');
+    // right button: nothing shown
     {
       const b = await page.locator('[data-outside-value] [data-reveal]').boundingBox();
-      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-      await page.mouse.down({ button: 'right' });
-      await page.waitForTimeout(120);
-      const r = (await page.textContent('[data-outside-value] [data-address]')).trim();
-      await page.mouse.up({ button: 'right' });
-      await page.waitForTimeout(80);
-      const cm = await page.evaluate(() => window.__cm);
-      check('H031 F1 right button: not shown, context menu blocked', r === `${MASK}:45989` && cm.length >= 1 && cm.every(Boolean), `${r} ${JSON.stringify(cm)}`);
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2, { button: 'right' });
+      await page.waitForTimeout(100);
+      check('H032 toggle: right button does nothing', (await shownNow(page, '[data-outside-value]')) === `${MASK}:45989`);
     }
-    // keyboard: Space / Enter while held, other keys do nothing
+    // keyboard: Space / Enter toggle (button default)
     await page.focus('[data-outside-value] [data-reveal]');
-    await page.keyboard.down(' ');
+    await page.keyboard.press(' ');
     await page.waitForTimeout(80);
-    const kDown = (await page.textContent('[data-outside-value] [data-address]')).trim();
-    await page.keyboard.press('Shift');
-    const kShift = (await page.textContent('[data-outside-value] [data-address]')).trim();
-    await page.keyboard.up(' ');
+    const kOn = await shownNow(page, '[data-outside-value]');
+    await page.keyboard.press('Enter');
     await page.waitForTimeout(80);
-    const kUp = (await page.textContent('[data-outside-value] [data-address]')).trim();
-    check('H031 F1 keyboard Space: shown while held, other key keeps it, hidden on release', kDown === `${DOC}:45989` && kShift === kDown && kUp === `${MASK}:45989`, `${kDown} / ${kShift} / ${kUp}`);
-    await page.keyboard.down('Enter');
-    await page.waitForTimeout(80);
-    const eDown = (await page.textContent('[data-outside-value] [data-address]')).trim();
-    await page.keyboard.up('Enter');
-    await page.waitForTimeout(80);
-    check('H031 F1 keyboard Enter: shown while held, hidden on release', eDown === `${DOC}:45989` && (await page.textContent('[data-outside-value] [data-address]')).trim() === `${MASK}:45989`, eDown);
+    const kOff = await shownNow(page, '[data-outside-value]');
+    check('H032 toggle keyboard: Space shows, Enter hides', kOn === `${DOC}:45989` && kOff === `${MASK}:45989`, `${kOn} / ${kOff}`);
+    // hidden again when the wizard moves (same step button pressed again too), and when the page goes to the background
+    await toggle(page, '[data-outside-value]');
+    await page.click('[data-step-link="4"]');
+    await page.waitForTimeout(200);
+    check('H032 toggle: hidden again after a step move (step button)', (await shownNow(page, '[data-outside-value]')) === `${MASK}:45989`);
+    await toggle(page, '[data-outside-value]');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete document.visibilityState;
+    });
+    await page.waitForTimeout(100);
+    check('H032 toggle: hidden again when the page goes to the background', (await shownNow(page, '[data-outside-value]')) === `${MASK}:45989`);
+    await toggle(page, '[data-outside-value]');
+    await page.click('a.nav__link[href="/arbs/"]');
+    await page.waitForSelector('[data-card="S"]');
+    await page.click('a.nav__link[href="/arbs/remote"]');
+    await page.waitForSelector('[data-remote-step]');
+    await page.click('[data-step-link="4"]');
+    await page.waitForSelector('[data-wan-state="ok"]');
+    check('H032 toggle: hidden again after leaving the page and coming back (no reload)', (await shownNow(page, '[data-outside-value]')) === `${MASK}:45989`);
+    const calls1b = (await last()).routerWanCalls;
     // copy works while hidden
     await page.click('[data-outside-value] [data-copy]');
     await page.waitForTimeout(150);
@@ -862,7 +872,7 @@ try {
     await page.click('[data-action="wan-retry"]');
     await page.waitForTimeout(300);
     await page.waitForSelector('[data-wan-state="ok"]');
-    check('H031 4: "다시 물어보기" asks the router again', (await last()).routerWanCalls === calls1 + 1);
+    check('H031 4: "다시 물어보기" asks the router again', (await last()).routerWanCalls === calls1b + 1);
     await h031Shot(page, 'H031-step4-public-light', false);
 
     // router: private (two routers) and 100.64 (carrier) -> no value, guidance + typed input
@@ -894,12 +904,15 @@ try {
     await page.fill('[data-field="outside-address"]', `http://${DOC}:1234/`);
     await page.waitForSelector('[data-manual-value]');
     check('H031 4 typed address -> value with this PC port (hidden), port replaced note', (await page.textContent('[data-manual-value] [data-address]')).trim() === `${MASK}:45989` && (await page.isVisible('[data-port-replaced]')));
-    h = await mouseHold(page, '[data-manual-value]', 'left');
-    check('H031 4 typed value: shown while pressed', h.during === `${DOC}:45989`, h.during);
+    h = await toggle(page, '[data-manual-value]');
+    check('H031 4 typed value: shown after a click', h.text === `${DOC}:45989`, h.text);
     await page.screenshot({ path: join(out, 'H031-step4-manual-reveal-example-light.png'), fullPage: false });
     results.shots.push({ name: 'H031-step4-manual-reveal-example-light', path: '/arbs/remote?step=4', file: 'H031-step4-manual-reveal-example-light.png' });
-    after = await h.release();
-    check('H031 4 typed value: hidden after letting go', after === `${MASK}:45989`, after);
+    await page.fill('[data-field="outside-address"]', '198.51.100.23');
+    await page.waitForTimeout(120);
+    check('H032 toggle: a new typed value is hidden again', (await shownNow(page, '[data-manual-value]')) === `${MASK}:45989`);
+    await page.fill('[data-field="outside-address"]', DOC);
+    await page.waitForTimeout(120);
     await page.click('[data-manual-value] [data-copy]');
     await page.waitForTimeout(150);
     check('H031 4 typed value: copy', (await page.evaluate(() => navigator.clipboard.readText())) === `${DOC}:45989`);
@@ -916,45 +929,29 @@ try {
     await h031Shot(page, 'H031-step4-tailscale-light', false);
     check('H031 4 PIN link goes to 새 기기 연결', (await page.getAttribute('[data-pin-link]', 'href')) === '/arbs/devices/pair');
 
-    // touch: long press (CDP touch events) shows, no context menu, release hides
+    // touch (H032 §1): a tap shows, the next tap hides; nothing depends on holding the finger
     const tctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'ko-KR' });
     trackRequests(tctx);
-    await tctx.route('https://api.github.com/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(releases) }));
     await tctx.route(/^https:\/\/(?!api\.github\.com)/, (route) => route.abort());
+    await tctx.route('https://api.github.com/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(releases) }));
     const tp = await tctx.newPage();
     await step(tp, '4', '&via=forward');
     await tp.waitForSelector('[data-wan-state="ok"]');
-    await tp.evaluate(() => {
-      window.__cm = [];
-      window.__sel = 0;
-      window.addEventListener('contextmenu', (e) => window.__cm.push(e.defaultPrevented));
-      document.addEventListener('selectionchange', () => (window.__sel += document.getSelection().toString().length));
-    });
     const tb = tp.locator('[data-outside-value] [data-reveal]');
     await tb.scrollIntoViewIfNeeded();
-    const tbox = await tb.boundingBox();
-    const cdp = await tctx.newCDPSession(tp);
-    const tx = tbox.x + 6;
-    const ty = tbox.y + tbox.height / 2;
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: tx, y: ty }] });
+    await tb.tap();
     await tp.waitForTimeout(150);
-    const t150 = (await tp.textContent('[data-outside-value] [data-address]')).trim();
+    const tOn = await shownNow(tp, '[data-outside-value]');
     await tp.waitForTimeout(650);
-    const t800 = (await tp.textContent('[data-outside-value] [data-address]')).trim();
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: tx + 40, y: ty + 10 }] });
-    await tp.waitForTimeout(100);
-    const tMove = (await tp.textContent('[data-outside-value] [data-address]')).trim();
-    await tp.screenshot({ path: join(out, 'H031-390-step4-touch-hold-example-light.png'), fullPage: false });
-    results.shots.push({ name: 'H031-390-step4-touch-hold-example-light', path: '/arbs/remote?step=4', file: 'H031-390-step4-touch-hold-example-light.png' });
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await tp.waitForTimeout(120);
-    const tUp = (await tp.textContent('[data-outside-value] [data-address]')).trim();
-    const tcm = await tp.evaluate(() => ({ cm: window.__cm, sel: window.__sel }));
-    check('H031 F1 touch: shown while held (150 ms and 800 ms long press)', t150 === `${DOC}:45989` && t800 === `${DOC}:45989`, `${t150} / ${t800}`);
-    check('H031 F1 touch: still shown when the finger slides', tMove === `${DOC}:45989`, tMove);
-    check('H031 F1 touch: hidden after lifting the finger', tUp === `${MASK}:45989`, tUp);
-    check('H031 F1 touch: no context menu (blocked if raised), no text selected', tcm.cm.every(Boolean) && tcm.sel === 0, JSON.stringify(tcm));
-    results.h031.touch = { t150: t150 === `${DOC}:45989`, t800: t800 === `${DOC}:45989`, tMove: tMove === `${DOC}:45989`, hiddenAfter: tUp === `${MASK}:45989`, contextmenu: tcm.cm };
+    const tStill = await shownNow(tp, '[data-outside-value]');
+    await tp.screenshot({ path: join(out, 'H032-390-step4-tap-shown-light.png'), fullPage: false });
+    results.shots.push({ name: 'H032-390-step4-tap-shown-light', path: '/arbs/remote?step=4', file: 'H032-390-step4-tap-shown-light.png' });
+    await tb.tap();
+    await tp.waitForTimeout(150);
+    const tOff = await shownNow(tp, '[data-outside-value]');
+    check('H032 touch: a tap shows the value and it stays shown', tOn === `${DOC}:45989` && tStill === tOn, `${tOn} / ${tStill}`);
+    check('H032 touch: the next tap hides it', tOff === `${MASK}:45989`, tOff);
+    results.h031.touch = { tapShows: tOn === `${DOC}:45989`, stays: tStill === tOn, tapHides: tOff === `${MASK}:45989` };
     await tctx.close();
 
     // finish step: nothing changed -> no advanced box; prev_port -> open
@@ -1199,6 +1196,213 @@ try {
   check('footer notice', (await page.textContent('[data-feature="H-V2OV-10"]'))?.includes('based on Vibepollo 2.18.9 (Nonary) · GPL-3.0'));
   check('restart button text', (await page.goto(`${base}/arbs/troubleshoot`), await page.textContent('[data-action="restart"]'))?.trim() === 'ARBS-H 다시 시작');
 
+  // ---------------------------------------------------------------------------------------------
+  // H032 (0.3.2): the three places the user pointed at (ARBS 컨트롤러, 상태, 가상 디스플레이 드라이버), card sizes and same-row
+  // heights on every page, the "not automatic" notice and step badges, and the update check switch (GitHub requests
+  // counted in the browser: 0 when off, 1 after "지금 확인"). Addresses stay hidden (●●●) in every H032 capture.
+  // ---------------------------------------------------------------------------------------------
+  results.h032 = { cards: {}, rows: [], github: {} };
+  const h032Pages = [
+    ['status', '/arbs/'],
+    ['devices', `/arbs/devices/${DEV}`],
+    ['pair', '/arbs/devices/pair'],
+    ['apps', `/arbs/apps/${APP}`],
+    ['remote-2', '/arbs/remote?step=2'],
+    ['controller', '/arbs/controller'],
+    ['display', '/arbs/display'],
+    ['stats', '/arbs/stats'],
+    ['troubleshoot', '/arbs/troubleshoot'],
+    ['account', '/arbs/account'],
+  ];
+  for (const [theme, viewport, tag] of [
+    ['light', { width: 1366, height: 900 }, ''],
+    ['dark', { width: 1366, height: 900 }, ''],
+    ['light', { width: 390, height: 844 }, '-390'],
+    ['dark', { width: 390, height: 844 }, '-390'],
+  ]) {
+    await mock({ reset: true });
+    const ctx = await context(browser, theme, viewport);
+    const page = await ctx.newPage();
+    for (const [name, path] of h032Pages) {
+      await page.goto(`${base}${path}`);
+      await page.waitForSelector('.page');
+      await page.waitForTimeout(500);
+      // every grid: cards in one row have the same top and height; width = 1/1, 1/2 or 1/3 of the row (one column narrow)
+      const grids = await page.evaluate(() =>
+        [...document.querySelectorAll('.grid')].map((g) => {
+          const gr = g.getBoundingClientRect();
+          return [...g.children]
+            .filter((c) => c.getClientRects().length)
+            .map((c) => {
+              const r = c.getBoundingClientRect();
+              const title = (c.querySelector('.card__title')?.textContent ?? '').trim().replace(/\s+/g, ' ');
+              const frac = (r.width + 16) / (gr.width + 16);
+              const size = frac > 0.9 ? 'wide' : frac > 0.45 ? 'half' : frac > 0.3 ? 'third' : `other ${frac.toFixed(2)}`;
+              return { title: title.slice(0, 30), top: Math.round(r.top), h: Math.round(r.height), size };
+            });
+        }),
+      );
+      const key = `${name}-${theme}${tag}`;
+      results.h032.cards[key] = grids;
+      const sizes = grids.flat().map((c) => c.size);
+      if (tag) check(`H032 ${key}: every card one column (wide)`, sizes.every((s) => s === 'wide'), sizes.join(','));
+      else check(`H032 ${key}: card widths are wide / half / third only`, sizes.every((s) => ['wide', 'half', 'third'].includes(s)), sizes.join(','));
+      for (const g of grids) {
+        const rows = new Map();
+        for (const c of g) rows.set(c.top, [...(rows.get(c.top) ?? []), c]);
+        for (const [top, cs] of rows) {
+          if (cs.length < 2) continue;
+          const same = cs.every((c) => c.h === cs[0].h);
+          results.h032.rows.push({ key, top, cards: cs.map((c) => `${c.title} ${c.h}`), same });
+          check(`H032 ${key}: same height in one row (${cs.map((c) => c.title).join(' | ')})`, same, cs.map((c) => c.h).join(','));
+        }
+      }
+    }
+    // the user's three places (after), full pages too
+    if (!tag) {
+      await page.goto(`${base}/arbs/controller`);
+      await page.waitForSelector('.grid');
+      await page.waitForTimeout(400);
+      await page.locator('.grid').first().screenshot({ path: join(out, `H032-after-user1-controller-${theme}.png`) });
+      results.shots.push({ name: `H032-after-user1-controller-${theme}`, path: '/arbs/controller', file: `H032-after-user1-controller-${theme}.png` });
+      await page.goto(`${base}/arbs/`);
+      await page.waitForSelector('.grid');
+      await page.waitForTimeout(800);
+      await page.locator('.grid').first().screenshot({ path: join(out, `H032-after-user2-status-${theme}.png`) });
+      results.shots.push({ name: `H032-after-user2-status-${theme}`, path: '/arbs/', file: `H032-after-user2-status-${theme}.png` });
+      await page.goto(`${base}/arbs/display`);
+      await page.waitForSelector('[data-action="display-reset"]');
+      await page.waitForTimeout(400);
+      const driver = page.locator('[data-feature="H-V2SET-04"]');
+      await driver.screenshot({ path: join(out, `H032-after-user3-display-driver-${theme}.png`) });
+      results.shots.push({ name: `H032-after-user3-display-driver-${theme}`, path: '/arbs/display', file: `H032-after-user3-display-driver-${theme}.png` });
+      const geo = await page.evaluate(() => {
+        const b = document.querySelector('[data-action="display-reset"]').getBoundingClientRect();
+        const h = document.querySelector('[data-feature="H-V2SET-04"] [data-action-help]').getBoundingClientRect();
+        return { bLeft: Math.round(b.left), bBottom: Math.round(b.bottom), hLeft: Math.round(h.left), hTop: Math.round(h.top) };
+      });
+      check(`H032 ${theme}: driver card help is under the button, starting at its left edge`, geo.hTop >= geo.bBottom && geo.hLeft === geo.bLeft, JSON.stringify(geo));
+    }
+    for (const [name, path] of [
+      ['status', '/arbs/'],
+      ['controller', '/arbs/controller'],
+      ['display', '/arbs/display'],
+      ['account', '/arbs/account'],
+    ]) {
+      await shot(page, `H032-${name}-${theme}${tag}`, path);
+    }
+    // remote access first screen: notice box, then the step row
+    await page.goto(`${base}/arbs/remote`);
+    await page.waitForSelector('[data-remote-notice]');
+    await page.waitForTimeout(300);
+    const notice = await page.evaluate(() => {
+      const n = document.querySelector('[data-remote-notice]');
+      const s = getComputedStyle(n);
+      return {
+        title: n.querySelector('h2').textContent.trim(),
+        strong: n.querySelector('strong')?.textContent.trim(),
+        before: n.getBoundingClientRect().bottom <= document.querySelector('.remote__steps').getBoundingClientRect().top,
+        border: s.borderLeftWidth,
+      };
+    });
+    check(`H032 ${theme}${tag} step 0: notice box first, title, "직접" in bold, thick edge`, notice.title === '이 안내는 자동 설정이 아닙니다' && notice.strong === '직접' && notice.before && notice.border === '6px', JSON.stringify(notice));
+    check(`H032 ${theme}${tag} step 0: addresses hidden`, await addressesMasked(page));
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: join(out, `H032-remote-step0-${theme}${tag}.png`), fullPage: true });
+    results.shots.push({ name: `H032-remote-step0-${theme}${tag}`, path: '/arbs/remote', file: `H032-remote-step0-${theme}${tag}.png` });
+    if (!tag && theme === 'light') {
+      const badges = {};
+      for (const st of ['0', '1', '2', '3a', '3b', '3c', '3d', '4', '5']) {
+        await step(page, st, st === '4' ? '&via=forward' : '');
+        badges[st] = await page.$$eval(`[data-remote-step="${st}"] h2 [data-step-badge]`, (els) => els.map((e) => e.textContent.trim()));
+        if (st === '0') check('H032 step 0: notice only here', await page.isVisible('[data-remote-notice]'));
+        else check(`H032 step ${st}: no notice box`, !(await page.isVisible('[data-remote-notice]')));
+      }
+      results.h032.badges = badges;
+      check(
+        'H032 step badges = 1 확인 / 2 직접 / 3a 직접+확인 / 3b 직접 / 3c 자동 요청 / 3d 직접 / 4 직접+확인 / 5 확인',
+        JSON.stringify(badges) ===
+          JSON.stringify({
+            0: [],
+            1: ['ARBS-H가 확인'],
+            2: ['직접 하기'],
+            '3a': ['직접 하기', 'ARBS-H가 확인'],
+            '3b': ['직접 하기'],
+            '3c': ['ARBS-H가 자동 요청'],
+            '3d': ['직접 하기'],
+            4: ['직접 하기', 'ARBS-H가 확인'],
+            5: ['ARBS-H가 확인'],
+          }),
+        JSON.stringify(badges),
+      );
+      await step(page, '2');
+      check('H032 step 2: UPnP card says ARBS-H asks the router (web screen port excluded)', (await page.textContent('[data-method="upnp"] [data-upnp-auto]')).includes('웹 화면 포트 제외'));
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: join(out, 'H032-remote-step2-light.png'), fullPage: true });
+      results.shots.push({ name: 'H032-remote-step2-light', path: '/arbs/remote?step=2', file: 'H032-remote-step2-light.png' });
+      await step(page, '3c');
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: join(out, 'H032-remote-step3c-light.png'), fullPage: true });
+      results.shots.push({ name: 'H032-remote-step3c-light', path: '/arbs/remote?step=3c', file: 'H032-remote-step3c-light.png' });
+    }
+    await ctx.close();
+  }
+
+  // update check switch: GitHub requests counted in the browser (D6)
+  for (const [setting, name] of [
+    [undefined, 'missing'],
+    ['enabled', 'on'],
+    ['disabled', 'off'],
+  ]) {
+    await mock({ reset: true });
+    if (setting) await mock({ config: { arbs_webui_update_check: setting } });
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ko-KR' });
+    let github = 0;
+    const outside = [];
+    await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => {
+      outside.push(new URL(route.request().url()).hostname);
+      return route.abort();
+    });
+    await ctx.route('https://api.github.com/**', (route) => {
+      github++;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(releases) });
+    });
+    const page = await ctx.newPage();
+    await page.goto(`${base}/arbs/`);
+    await page.waitForSelector('[data-action="update-check"]');
+    await page.waitForTimeout(1500);
+    const onOpen = github;
+    const offShown = await page.isVisible('[data-update-off]');
+    const label = (await page.locator('[data-action="update-check"] .swap__item:not(.swap__item--off)').textContent()).trim();
+    if (name === 'off') {
+      check('H032 update check off: no GitHub request when the status page opens', onOpen === 0, String(onOpen));
+      check('H032 update check off: "업데이트 확인 꺼짐" + "지금 확인"', offShown && label === '지금 확인', `${offShown} ${label}`);
+      await shot(page, 'H032-status-update-off-light', '/arbs/', async (p) => p.waitForSelector('[data-update-off]'));
+      github = 0;
+      await page.click('[data-action="update-check"]');
+      await page.waitForTimeout(1000);
+      check('H032 update check off: "지금 확인" asks GitHub exactly once', github === 1, String(github));
+    } else {
+      check(`H032 update check ${name}: one GitHub request when the status page opens (0.3.1 behaviour)`, onOpen === 1 && !offShown && label === '업데이트 확인', `${onOpen} ${offShown} ${label}`);
+    }
+    check(`H032 update check ${name}: no other outside request`, outside.length === 0, outside.join(','));
+    results.h032.github[name] = { onOpen, outside: outside.length };
+    if (name === 'off') {
+      await page.goto(`${base}/arbs/account`);
+      await page.waitForSelector('[data-update-card]');
+      check('H032 account: switch shows off, server check line present', !(await page.isChecked('[data-setting="arbs_webui_update_check"]')) && (await page.isVisible('[data-update-server-note]')));
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.locator('[data-update-card]').screenshot({ path: join(out, 'H032-account-update-switch-light.png') });
+      results.shots.push({ name: 'H032-account-update-switch-light', path: '/arbs/account', file: 'H032-account-update-switch-light.png' });
+      await page.click('[data-setting="arbs_webui_update_check"]');
+      await page.click('[data-save]');
+      await page.waitForTimeout(400);
+      check('H032 account: turning it on saves arbs_webui_update_check = enabled', (await last()).config.arbs_webui_update_check === 'enabled');
+    }
+    await ctx.close();
+  }
+
+  await mock({ reset: true });
   // R1 sign-in and first account, R2 offline.
   await mock({ auth: { authenticated: false, credentials_configured: true, login_required: true } });
   await shot(page, 'R1-login', '/arbs/');

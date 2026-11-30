@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // ARBS-H UI1b: shell = fixed top bar + menu + card page + save bar + footer notice.
 // Login / first account and the offline cover sit on top (R1, R2).
+// 0.3.2 (H032): short notices are a floating toast (they no longer push the cards down).
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
@@ -32,9 +33,6 @@ const routeNotice = computed(() => {
       <NavMenu />
       <main id="main" class="shell__main" tabindex="-1">
         <p v-if="routeNotice" class="banner banner--info" role="status" data-guard-notice>{{ t(routeNotice) }}</p>
-        <p v-if="ui.notice" class="banner" :class="ui.noticeTone === 'error' ? 'banner--error' : 'banner--info'" role="status">
-          {{ ui.notice }}
-        </p>
         <RouterView v-if="host.signedIn" />
         <section v-else class="card card--muted" aria-live="polite">
           <h2 class="card__title">{{ t('auth.locked_title') }}</h2>
@@ -43,6 +41,10 @@ const routeNotice = computed(() => {
         <FooterNotice />
       </main>
     </div>
+    <!-- H032 §3-2 (C12): short notices float above the page instead of pushing every card down for 6 seconds. -->
+    <p v-if="ui.notice" class="banner toast" :class="ui.noticeTone === 'error' ? 'banner--error' : 'banner--info'" role="status" data-notice>
+      {{ ui.notice }}
+    </p>
     <SaveBar v-if="host.signedIn" />
     <LoginOverlay v-if="host.authLoaded && !host.signedIn && host.online" />
     <OfflineOverlay v-if="!host.online" />

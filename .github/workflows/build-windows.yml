@@ -18,7 +18,7 @@ concurrency:
 
 env:
   # ARBS-project/arbs commit that provides build/host scripts and the ENet patch (update by hand; Dependabot does not).
-  ARBS_BUILD_SHA: 0c5507b57f356f3a7e92808d6617c9c53ff4207c
+  ARBS_BUILD_SHA: f98e0867fbcedbdb14228e144e4267d126b58500
   # Pinned upstream TrueHDR runtime (Nonary/vibeshine_truehdr_runtime v1.0.0), checked before use.
   TRUEHDR_ZIP_URL: https://github.com/Nonary/vibeshine_truehdr_runtime/releases/download/v1.0.0/vibeshine-truehdr-runtime-1.0.0-windows-x64.zip
   TRUEHDR_ZIP_SHA256: 1e1e5c4d231900fec78375f0ced643bb3e7dafa5d6e0325474e4412a30ea4abf

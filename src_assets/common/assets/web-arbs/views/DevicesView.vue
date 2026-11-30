@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 
 import { apiGet, apiPost } from '@/api/client';
+import ActionRow from '@/components/ActionRow.vue';
 import ReasonText from '@/components/ReasonText.vue';
 import {
   deviceStatus,
@@ -183,43 +184,49 @@ onMounted(loadDevices);
           </label>
         </fieldset>
 
-        <div class="row">
-          <button
-            class="button button--primary"
-            type="button"
-            :disabled="busy || !!saveReason"
-            :aria-disabled="!!saveReason"
-            :aria-describedby="saveReason ? 'reason-device-save' : undefined"
-            data-action="device-save"
-            @click="saveDevice()"
+        <div class="card__foot">
+          <ActionRow
+            reason-id="reason-device-save"
+            :reason="selectReason ? null : saveReason"
+            :reason-choices="['reason.need_device_name', 'reason.no_changes']"
+            :reason-ok="selected ? 'devices.save_ok' : undefined"
           >
-            {{ t('devices.save') }}
-          </button>
-          <button
-            class="button button--ghost"
-            type="button"
-            :disabled="busy || !!dropReason"
-            :aria-disabled="!!dropReason"
-            :aria-describedby="dropReason ? 'reason-device-drop' : undefined"
-            data-action="device-disconnect"
-            @click="act('disconnect')"
-          >
-            {{ t('devices.disconnect') }}
-          </button>
-          <button
-            class="button button--danger"
-            type="button"
-            :disabled="busy || !!selectReason"
-            :aria-disabled="!!selectReason"
-            :aria-describedby="selectReason ? 'reason-device' : undefined"
-            data-action="device-unpair"
-            @click="act('unpair')"
-          >
-            {{ t('devices.unpair') }}
-          </button>
+            <button
+              class="button button--primary"
+              type="button"
+              :disabled="busy || !!saveReason"
+              :aria-disabled="!!saveReason"
+              :aria-describedby="saveReason ? 'reason-device-save' : undefined"
+              data-action="device-save"
+              @click="saveDevice()"
+            >
+              {{ t('devices.save') }}
+            </button>
+            <button
+              class="button button--ghost"
+              type="button"
+              :disabled="busy || !!dropReason"
+              :aria-disabled="!!dropReason"
+              :aria-describedby="dropReason ? 'reason-device-drop' : undefined"
+              data-action="device-disconnect"
+              @click="act('disconnect')"
+            >
+              {{ t('devices.disconnect') }}
+            </button>
+            <button
+              class="button button--danger"
+              type="button"
+              :disabled="busy || !!selectReason"
+              :aria-disabled="!!selectReason"
+              :aria-describedby="selectReason ? 'reason-device' : undefined"
+              data-action="device-unpair"
+              @click="act('unpair')"
+            >
+              {{ t('devices.unpair') }}
+            </button>
+          </ActionRow>
+          <ReasonText v-if="!selectReason" id="reason-device-drop" :reason="dropReason" />
         </div>
-        <ReasonText v-if="!selectReason" id="reason-device-save" :reason="saveReason" />
-        <ReasonText v-if="!selectReason" id="reason-device-drop" :reason="dropReason" />
       </section>
     </div>
   </div>

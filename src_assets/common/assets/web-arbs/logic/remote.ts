@@ -440,6 +440,25 @@ export function newWebUiUrl(hostname: string, newBase: number, prevBase: number)
 export const STEPS = ['0', '1', '2', '3a', '3b', '3c', '3d', '4', '5'] as const;
 export type Step = (typeof STEPS)[number];
 
+/**
+ * 0.3.2 (H032 §2, docs/analysis/H032.md §2-1): who does each step. 'self' = 직접 하기 (the user changes it, e.g. on the
+ * router), 'check' = ARBS-H가 확인 (ARBS-H looks something up or makes a value), 'auto' = ARBS-H가 자동 요청 (UPnP: after
+ * a restart ARBS-H asks the router for the streaming port rules itself, never the web UI port). Step 0 has the notice
+ * box instead of a badge.
+ */
+export type StepBadge = 'self' | 'check' | 'auto';
+export const STEP_BADGES: Readonly<Record<Step, readonly StepBadge[]>> = {
+  '0': [],
+  '1': ['check'],
+  '2': ['self'],
+  '3a': ['self', 'check'],
+  '3b': ['self'],
+  '3c': ['auto'],
+  '3d': ['self'],
+  '4': ['self', 'check'],
+  '5': ['check'],
+};
+
 export function parseStep(value: unknown): Step {
   const text = Array.isArray(value) ? value[0] : value;
   return (STEPS as readonly unknown[]).includes(text) ? (text as Step) : '0';

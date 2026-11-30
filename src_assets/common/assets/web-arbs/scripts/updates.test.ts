@@ -75,3 +75,15 @@ test('dismissed banner key is shared with the v2 UI', () => {
   assert.equal(dismissedUpdate(storage, 'v0.2.0'), true);
   assert.ok(data.has('arbs-h-dismissed-updates'));
 });
+
+test('H032: 0.3.1 sees v0.3.2 with arbs-h-0.3.2-setup.exe; 0.3.2 sees nothing newer', () => {
+  assert.equal(windowsSetupAsset('v0.3.2'), 'arbs-h-0.3.2-setup.exe');
+  const list = [release('v0.3.0'), release('v0.3.1'), release('v0.3.2')];
+  assert.equal(selectAvailableUpdate('0.3.1', list, false)?.tag.replace(/^v/, ''), '0.3.2');
+  assert.equal(selectAvailableUpdate('0.3.0', list, false)?.tag.replace(/^v/, ''), '0.3.2');
+  assert.equal(selectAvailableUpdate('0.3.2', list, false), null);
+  // wrong asset name, draft, pre-release (notify off) are not offered
+  assert.equal(selectAvailableUpdate('0.3.1', [release('v0.3.2', {}, 'arbs-h-0.3.1-setup.exe')], false), null);
+  assert.equal(selectAvailableUpdate('0.3.1', [release('v0.3.2', { draft: true })], false), null);
+  assert.equal(selectAvailableUpdate('0.3.1', [release('v0.3.2', { prerelease: true })], false), null);
+});

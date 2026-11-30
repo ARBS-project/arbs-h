@@ -8,6 +8,7 @@ import { useI18n } from 'vue-i18n';
 
 import { apiGet } from '@/api/client';
 import ReasonText from '@/components/ReasonText.vue';
+import SwapText from '@/components/SwapText.vue';
 import { clampDays, serverBool } from '@/logic/config';
 import { historyToggleReason } from '@/logic/rules';
 import {
@@ -245,7 +246,7 @@ onBeforeUnmount(() => {
         <h2 id="stats-live-title" class="card__title">{{ t('stats.live_title') }}</h2>
         <p v-if="!live.length" class="muted" data-stats-live-none>{{ t('stats.live_none') }}</p>
         <article v-for="s in live" :key="s.key" class="stats-session" :data-live-source="s.source">
-          <h3 class="stats-session__title">
+          <h3 class="card__subtitle">
             {{ s.device || t('common.unknown') }}<template v-if="s.app"> · {{ s.app }}</template>
           </h3>
           <dl class="stats">
@@ -263,16 +264,23 @@ onBeforeUnmount(() => {
         <p class="muted" data-rtt-note>{{ t('stats.rtt_note') }}</p>
       </section>
 
-      <section class="card" data-card="M" data-feature="H-STAT-03" data-feature-2="H-V2STAT-02" aria-labelledby="stats-host-title">
+      <!-- H032 §3-1 (R8): wide card, the three numbers in thirds like the other statistics. -->
+      <section class="card card--wide" data-card="M" data-feature="H-STAT-03" data-feature-2="H-V2STAT-02" aria-labelledby="stats-host-title">
         <h2 id="stats-host-title" class="card__title">{{ t('stats.host_title') }}</h2>
         <p v-if="hostStatsOff" class="banner banner--info" role="status" data-feature="H-STAT-02">{{ t('stats.host_off') }}</p>
-        <dl class="facts">
-          <dt>{{ t('stats.host_cpu') }}</dt>
-          <dd data-host="cpu">{{ pct(usage?.cpu) }}</dd>
-          <dt>{{ t('stats.host_gpu') }}</dt>
-          <dd data-host="gpu">{{ pct(usage?.gpu) }}</dd>
-          <dt>{{ t('stats.host_encoder') }}</dt>
-          <dd data-host="encoder">{{ pct(usage?.encoder) }}</dd>
+        <dl class="stats" data-host-usage>
+          <div class="stats__row">
+            <dt>{{ t('stats.host_cpu') }}</dt>
+            <dd class="stats__value" data-host="cpu">{{ pct(usage?.cpu) }}</dd>
+          </div>
+          <div class="stats__row">
+            <dt>{{ t('stats.host_gpu') }}</dt>
+            <dd class="stats__value" data-host="gpu">{{ pct(usage?.gpu) }}</dd>
+          </div>
+          <div class="stats__row">
+            <dt>{{ t('stats.host_encoder') }}</dt>
+            <dd class="stats__value" data-host="encoder">{{ pct(usage?.encoder) }}</dd>
+          </div>
         </dl>
         <small class="muted">{{ t('stats.host_help') }}</small>
       </section>
@@ -313,7 +321,14 @@ onBeforeUnmount(() => {
                     :data-detail="s.uuid"
                     @click="openDetail(s.uuid)"
                   >
-                    {{ s.uuid === detailUuid ? t('stats.close_detail') : t('stats.detail') }}
+                    <SwapText
+                      tag="span"
+                      :current="s.uuid === detailUuid ? 'close' : 'open'"
+                      :choices="[
+                        { key: 'open', text: t('stats.detail') },
+                        { key: 'close', text: t('stats.close_detail') },
+                      ]"
+                    />
                   </button>
                 </td>
               </tr>
@@ -328,7 +343,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="detailUuid" id="stats-detail" class="stats-detail" data-stats-detail>
-          <h3 class="stats-session__title">
+          <h3 class="card__subtitle">
             {{ t('stats.detail_title', { name: detailSession?.app || detailSession?.device || t('common.unknown') }) }}
           </h3>
           <p v-if="detailState === 'loading'" class="muted">{{ t('common.loading') }}</p>

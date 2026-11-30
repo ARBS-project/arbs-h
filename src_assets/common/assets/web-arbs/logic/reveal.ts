@@ -1,43 +1,19 @@
-// ARBS-H 0.3.1 (H031 F1): "보기(누르는 동안)" state, docs/analysis/H031.md §1-2.
-// Pure function so scripts/reveal.test.ts can check every input. The component (components/HoldReveal.vue) captures the
-// pointer on press, so moving off the button while still pressing keeps the value shown; only letting go hides it.
-// Before 0.3.1 the address getting wider pushed the button out from under the pointer, and pointerleave hid it at once.
+// ARBS-H 0.3.2 (H032 §1): "보기 / 가리기" toggle state, docs/analysis/H032.md §1-2.
+// One click shows the value, the next click hides it again. Every other event hides it: the wizard moving to another
+// step (or the same step button pressed again), the value itself changing, and the page going to the background.
+// Leaving the page needs no event: the component is unmounted and its state is gone.
+// (0.3.1 used "shown while pressed" with pointer capture; the user chose a plain toggle instead, H032 §1.)
+// Pure function so scripts/reveal.test.ts can check every input.
 
-export type RevealEvent =
-  | { type: 'down'; pointerType: string; button: number }
-  | { type: 'up' }
-  | { type: 'cancel' }
-  | { type: 'lost' }
-  | { type: 'blur' }
-  | { type: 'hidden' }
-  | { type: 'keydown'; key: string; repeat: boolean }
-  | { type: 'keyup'; key: string };
+export type ToggleEvent = 'click' | 'reset' | 'hidden';
 
-/** Keys that show the value while held (and hide it when let go). Escape hides it too. */
-export const HOLD_KEYS: readonly string[] = [' ', 'Enter', 'Spacebar'];
+/** Next "shown" state: click flips it, reset (step change / new value) and hidden (page in the background) hide it. */
+export function nextToggle(shown: boolean, ev: ToggleEvent): boolean {
+  return ev === 'click' ? !shown : false;
+}
 
 /**
- * Next "shown" state. Mouse: main (left) button only; touch and pen: any contact. Hidden again on pointer up / cancel /
- * lost capture, window or button blur, the page going to the background, and on letting go of Space / Enter or
- * pressing Escape. Other keys and key repeats change nothing.
+ * provide / inject key: a number the remote access page increases whenever the wizard moves (go()). Every toggle on the
+ * page watches it and hides its value.
  */
-export function nextReveal(shown: boolean, ev: RevealEvent): boolean {
-  switch (ev.type) {
-    case 'down':
-      if (ev.pointerType === 'mouse') return ev.button === 0 ? true : shown;
-      return ev.pointerType === 'touch' || ev.pointerType === 'pen' || ev.pointerType === '' ? true : shown;
-    case 'up':
-    case 'cancel':
-    case 'lost':
-    case 'blur':
-    case 'hidden':
-      return false;
-    case 'keydown':
-      if (ev.key === 'Escape') return false;
-      if (HOLD_KEYS.includes(ev.key)) return ev.repeat ? shown : true;
-      return shown;
-    case 'keyup':
-      return HOLD_KEYS.includes(ev.key) || ev.key === 'Escape' ? false : shown;
-  }
-  return shown;
-}
+export const REVEAL_RESET = 'arbs.reveal.reset';

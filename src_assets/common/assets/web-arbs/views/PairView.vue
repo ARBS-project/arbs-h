@@ -4,7 +4,7 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import { apiPost } from '@/api/client';
-import ReasonText from '@/components/ReasonText.vue';
+import ActionRow from '@/components/ActionRow.vue';
 import { cleanPin, normalizedPin } from '@/logic/clients';
 import { firstReason, offlineReason, pairReason } from '@/logic/rules';
 import { useHostStore } from '@/stores/host';
@@ -18,6 +18,8 @@ const result = ref<'' | 'paired' | 'failed'>('');
 const pairedName = ref('');
 
 const reason = computed(() => firstReason(offlineReason(host.online), pairReason(name.value, pin.value)));
+/** H032 §3-2: every reason the approve button can show; the line keeps the height of the longest one while typing. */
+const PAIR_REASONS = ['reason.offline', 'reason.need_device_name', 'reason.need_pin'];
 
 function onPin(event: Event): void {
   const input = event.target as HTMLInputElement;
@@ -57,50 +59,53 @@ function another(): void {
       <RouterLink class="button button--ghost" to="/devices">{{ t('pair.back') }}</RouterLink>
     </header>
 
-    <section class="card card--narrow" data-card="D" data-feature="H-CLI-03" data-feature-2="H-V2PAIR-03">
-      <h2 class="card__title">{{ t('pair.form') }}</h2>
-      <ol class="steps muted">
-        <li>{{ t('pair.step1') }}</li>
-        <li>{{ t('pair.step2') }}</li>
-      </ol>
-      <label class="field">
-        <span>{{ t('pair.name') }}</span>
-        <input v-model="name" class="input" maxlength="64" autocomplete="off" />
-      </label>
-      <label class="field">
-        <span>{{ t('pair.pin') }}</span>
-        <input
-          :value="pin"
-          class="input input--pin"
-          inputmode="numeric"
-          maxlength="4"
-          autocomplete="one-time-code"
-          @input="onPin"
-        />
-        <small class="muted">{{ t('pair.pin_help') }}</small>
-      </label>
-      <button
-        class="button button--primary"
-        type="button"
-        :disabled="busy || !!reason"
-        :aria-disabled="!!reason"
-        :aria-describedby="reason ? 'reason-pair' : undefined"
-        data-action="pair"
-        @click="approve()"
-      >
-        {{ t('pair.approve') }}
-      </button>
-      <ReasonText id="reason-pair" :reason="reason" />
+    <div class="grid">
+      <section class="card" data-card="D" data-feature="H-CLI-03" data-feature-2="H-V2PAIR-03">
+        <h2 class="card__title">{{ t('pair.form') }}</h2>
+        <ol class="steps muted">
+          <li>{{ t('pair.step1') }}</li>
+          <li>{{ t('pair.step2') }}</li>
+        </ol>
+        <label class="field">
+          <span>{{ t('pair.name') }}</span>
+          <input v-model="name" class="input" maxlength="64" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>{{ t('pair.pin') }}</span>
+          <input
+            :value="pin"
+            class="input input--pin"
+            inputmode="numeric"
+            maxlength="4"
+            autocomplete="one-time-code"
+            @input="onPin"
+          />
+          <small class="muted">{{ t('pair.pin_help') }}</small>
+        </label>
+        <ActionRow reason-id="reason-pair" :reason="reason" :reason-choices="PAIR_REASONS" reason-ok="pair.approve_ok">
+          <button
+            class="button button--primary"
+            type="button"
+            :disabled="busy || !!reason"
+            :aria-disabled="!!reason"
+            aria-describedby="reason-pair"
+            data-action="pair"
+            @click="approve()"
+          >
+            {{ t('pair.approve') }}
+          </button>
+        </ActionRow>
 
-      <div v-if="result" class="banner" :class="result === 'paired' ? 'banner--ok' : 'banner--error'" role="status" data-feature="H-V2PAIR-04">
-        <p>
-          <strong>{{ result === 'paired' ? t('pair.paired', { name: pairedName }) : t('pair.failed') }}</strong>
-        </p>
-        <div class="row">
-          <RouterLink class="button button--ghost" to="/devices">{{ t('pair.view_devices') }}</RouterLink>
-          <button class="button button--ghost" type="button" @click="another()">{{ t('pair.another') }}</button>
+        <div v-if="result" class="banner" :class="result === 'paired' ? 'banner--ok' : 'banner--error'" role="status" data-feature="H-V2PAIR-04">
+          <p>
+            <strong>{{ result === 'paired' ? t('pair.paired', { name: pairedName }) : t('pair.failed') }}</strong>
+          </p>
+          <div class="row">
+            <RouterLink class="button button--ghost" to="/devices">{{ t('pair.view_devices') }}</RouterLink>
+            <button class="button button--ghost" type="button" @click="another()">{{ t('pair.another') }}</button>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </div>
   </div>
 </template>

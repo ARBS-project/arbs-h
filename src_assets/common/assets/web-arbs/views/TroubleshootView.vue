@@ -5,7 +5,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n';
 
 import { apiGet, apiPost } from '@/api/client';
+import ActionRow from '@/components/ActionRow.vue';
 import ReasonText from '@/components/ReasonText.vue';
+import SwapText from '@/components/SwapText.vue';
 import {
   filterLines,
   LOG_SOURCES,
@@ -157,7 +159,7 @@ onBeforeUnmount(() => window.clearInterval(timer));
     <div class="grid">
       <section class="card" data-card="T">
         <h2 class="card__title">{{ t('trouble.actions') }}</h2>
-        <div data-feature="H-TRBL-01">
+        <ActionRow :help="t('trouble.force_close_help')" help-id="help-close" reason-id="reason-close" :reason="closeReason" data-feature="H-TRBL-01">
           <button
             class="button button--danger"
             type="button"
@@ -169,16 +171,20 @@ onBeforeUnmount(() => window.clearInterval(timer));
           >
             {{ t('trouble.force_close') }}
           </button>
-          <small id="help-close" class="muted">{{ t('trouble.force_close_help') }}</small>
-          <ReasonText id="reason-close" :reason="closeReason" />
-        </div>
+        </ActionRow>
         <div class="divider"></div>
-        <div data-feature="H-TRBL-02">
-          <button class="button button--primary" type="button" :disabled="!!offline" data-action="restart" @click="restart()">
+        <ActionRow :help="t('trouble.restart_help')" help-id="help-restart" data-feature="H-TRBL-02">
+          <button
+            class="button button--primary"
+            type="button"
+            :disabled="!!offline"
+            aria-describedby="help-restart"
+            data-action="restart"
+            @click="restart()"
+          >
             {{ t('common.restart') }}
           </button>
-          <small class="muted">{{ t('trouble.restart_help') }}</small>
-        </div>
+        </ActionRow>
       </section>
 
       <section v-if="windows" class="card" data-card="T" data-feature="H-V2MNT-08">
@@ -205,7 +211,7 @@ onBeforeUnmount(() => window.clearInterval(timer));
         <p class="muted">{{ t('trouble.restart_also') }}</p>
       </section>
 
-      <section class="card" data-card="T" data-feature="H-V2MNT-03" data-feature-2="H-TRBL-04">
+      <section class="card card--wide" data-card="T" data-feature="H-V2MNT-03" data-feature-2="H-TRBL-04">
         <h2 class="card__title">{{ t('trouble.bundles') }}</h2>
         <div class="row">
           <a class="button button--ghost" href="/api/logs/export" download data-action="export-logs">{{ t('trouble.export_logs') }}</a>
@@ -274,22 +280,32 @@ onBeforeUnmount(() => window.clearInterval(timer));
           >
             {{ t('trouble.next') }}
           </button>
-          <span class="muted">{{ matches.length ? `${current + 1 > 0 ? current + 1 : 0}/${matches.length}` : '' }}</span>
         </div>
+        <!-- H032 §3-3: the match count is under the search buttons, not next to them. -->
+        <p v-if="matches.length" class="action__help muted" data-search-count>{{ `${current + 1 > 0 ? current + 1 : 0}/${matches.length}` }}</p>
         <ReasonText id="reason-search" :reason="query.trim() ? stepReason : null" />
-        <div class="toolbar">
-          <span class="muted" role="status">{{ following ? t('trouble.following') : t('trouble.paused') }}</span>
-          <button class="button button--ghost" type="button" @click="following = !following">
-            {{ following ? t('trouble.pause') : t('trouble.resume') }}
+        <ActionRow>
+          <button class="button button--ghost" type="button" data-action="log-follow" @click="following = !following">
+            <SwapText
+              tag="span"
+              :current="following ? 'pause' : 'resume'"
+              :choices="[
+                { key: 'pause', text: t('trouble.pause') },
+                { key: 'resume', text: t('trouble.resume') },
+              ]"
+            />
           </button>
           <button class="button button--ghost" type="button" @click="loadLogs()">{{ t('trouble.refresh') }}</button>
           <button class="button button--ghost" type="button" @click="newest()">{{ t('trouble.newest') }}</button>
-        </div>
-        <p class="muted" data-feature="H-V2LOG-03">
-          {{ t('trouble.summary', { errors: counts.errors, warnings: counts.warnings, total: counts.total }) }}
-          <button class="button button--link" type="button" :disabled="!visible.length" @click="copyVisible()">{{ t('trouble.copy') }}</button>
-          <a href="/api/logs/export" download>{{ t('trouble.bundle') }}</a>
-        </p>
+          <button class="button button--ghost" type="button" :disabled="!visible.length" @click="copyVisible()">{{ t('trouble.copy') }}</button>
+          <a class="button button--ghost" href="/api/logs/export" download>{{ t('trouble.bundle') }}</a>
+          <template #after>
+            <p class="action__help muted" role="status" data-log-follow-state>
+              {{ following ? t('trouble.following') : t('trouble.paused') }} ·
+              <span data-feature="H-V2LOG-03">{{ t('trouble.summary', { errors: counts.errors, warnings: counts.warnings, total: counts.total }) }}</span>
+            </p>
+          </template>
+        </ActionRow>
         <div ref="viewer" class="log" tabindex="0" :aria-label="t('trouble.logs')">
           <div
             v-for="(line, i) in visible"

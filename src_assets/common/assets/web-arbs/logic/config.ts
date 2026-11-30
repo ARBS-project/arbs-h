@@ -78,6 +78,12 @@ export interface ArbsSettings {
   /** H021 stats (H-SET-173/174): keep the session history, and for how many days (0 = always). */
   session_history_enabled: boolean;
   session_history_ttl_days: number;
+  /**
+   * 0.3.2 (H032 §4, decision R1): the ARBS WebUI status page asks GitHub for a newer release when it opens (browser
+   * fetch, utils/updates.ts). Off = no automatic fetch, only "지금 확인". A server setting so every browser of this
+   * host follows it; missing key = on (the 0.3.1 behaviour). Separate from update_check_interval (server's own check).
+   */
+  arbs_webui_update_check: boolean;
 }
 
 export type SettingKey = keyof ArbsSettings;
@@ -93,6 +99,7 @@ export const SETTING_KEYS: SettingKey[] = [
   'arbs_webui_default',
   'session_history_enabled',
   'session_history_ttl_days',
+  'arbs_webui_update_check',
 ];
 
 /** Server defaults when the key is missing (src/config.cpp). */
@@ -108,6 +115,7 @@ export const DEFAULTS: ArbsSettings = {
   arbs_webui_default: 'arbs',
   session_history_enabled: true,
   session_history_ttl_days: 30,
+  arbs_webui_update_check: true,
 };
 
 /** Keys whose change needs an ARBS-H restart (or a controller reconnect) to take effect. */
@@ -169,6 +177,7 @@ export function readSettings(config: Record<string, unknown>): ArbsSettings {
       config.session_history_ttl_days === undefined || config.session_history_ttl_days === ''
         ? DEFAULTS.session_history_ttl_days
         : clampDays(config.session_history_ttl_days),
+    arbs_webui_update_check: serverBool(config.arbs_webui_update_check, DEFAULTS.arbs_webui_update_check),
   };
 }
 
@@ -183,6 +192,7 @@ export function serialize(key: SettingKey, value: ArbsSettings[SettingKey]): str
     case 'forward_rumble':
     case 'arbs_enet_precise_time':
     case 'session_history_enabled':
+    case 'arbs_webui_update_check':
       return value ? 'enabled' : 'disabled';
     case 'session_history_ttl_days':
       return String(clampDays(value));

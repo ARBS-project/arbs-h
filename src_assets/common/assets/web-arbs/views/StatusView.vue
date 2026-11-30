@@ -1,11 +1,15 @@
 <script setup lang="ts">
 // ARBS-H UI1b card S "상태": H-NAV-01, H-HOME-07/08/09/11, H-STAT-05, H-V2NAV-04, H-V2NAV-09,
 // H-V2OV-02/04/09, H-V2STAT-04, H-V2MNT-02.
+// 0.3.2 (H032): the two top cards are the same height (button rows at the bottom), help under buttons (ActionRow), and
+// the browser update check follows the server setting arbs_webui_update_check (off = no GitHub request at all until
+// "지금 확인" is pressed, then exactly one).
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import { apiDelete, apiGet, apiPost } from '@/api/client';
-import ReasonText from '@/components/ReasonText.vue';
+import ActionRow from '@/components/ActionRow.vue';
+import SwapText from '@/components/SwapText.vue';
 import { fatalLines } from '@/logic/logs';
 import { runningReason } from '@/logic/rules';
 import { useHostStore } from '@/stores/host';
@@ -41,7 +45,7 @@ const webrtc = ref<WebrtcSession[]>([]);
 const fatal = ref<string[]>([]);
 const load = ref<number | null>(null);
 const update = ref<ChangelogEntry | null>(null);
-const updateState = ref<'idle' | 'checking' | 'none' | 'found' | 'failed'>('idle');
+const updateState = ref<'idle' | 'off' | 'checking' | 'none' | 'found' | 'failed'>('idle');
 const dismissed = ref(false);
 const stopping = ref('');
 
@@ -159,9 +163,19 @@ async function stopWebrtc(id: string): Promise<void> {
   }
 }
 
+/** H032 §4: automatic check only when the setting is on (missing = on). Off: nothing is fetched, "지금 확인" only. */
+async function autoCheck(): Promise<void> {
+  if (!settings.loaded) await settings.load();
+  if (settings.loaded && !settings.original.arbs_webui_update_check) {
+    updateState.value = 'off';
+    return;
+  }
+  await checkUpdates();
+}
+
 onMounted(() => {
   void refresh();
-  void checkUpdates();
+  void autoCheck();
 });
 </script>
 
@@ -183,19 +197,23 @@ onMounted(() => {
           {{ t('status.updated') }}:
           {{ host.lastUpdated ? new Date(host.lastUpdated).toLocaleTimeString() : t('common.none') }}
         </p>
-        <button
-          class="button button--ghost"
-          type="button"
-          :aria-busy="host.loadingHost"
-          data-feature="H-V2NAV-04"
-          @click="refresh()"
-        >
-          {{ t('status.refresh') }}
-        </button>
         <ul v-if="warnings.length" class="list list--warn" data-feature="H-V2OV-04">
           <li v-for="w in warnings" :key="w">{{ t(w) }}</li>
         </ul>
         <p v-else class="muted" data-feature-2="H-V2OV-04">{{ t('status.no_warning') }}</p>
+        <div class="card__foot">
+          <ActionRow>
+            <button
+              class="button button--ghost"
+              type="button"
+              :aria-busy="host.loadingHost"
+              data-feature="H-V2NAV-04"
+              @click="refresh()"
+            >
+              {{ t('status.refresh') }}
+            </button>
+          </ActionRow>
+        </div>
       </section>
 
       <section class="card" data-card="S">
@@ -203,10 +221,11 @@ onMounted(() => {
         <p data-feature="H-HOME-07">
           {{ t('status.current_version') }}: <strong>{{ version || t('common.unknown') }}</strong>
         </p>
-        <div data-feature="H-HOME-08" data-feature-2="H-V2NAV-09">
+        <div class="stack" data-feature="H-HOME-08" data-feature-2="H-V2NAV-09">
           <p v-if="updateState === 'checking'" class="muted">{{ t('status.update_checking') }}</p>
           <p v-else-if="updateState === 'none'" class="muted">{{ t('status.update_none') }}</p>
           <p v-else-if="updateState === 'failed'" class="error">{{ t('status.update_failed') }}</p>
+          <p v-else-if="updateState === 'off'" class="muted" data-update-off>{{ t('status.update_off') }}</p>
           <div v-if="update && !dismissed" class="banner banner--accent" data-feature="H-HOME-09">
             <p>
               <strong>{{ t('status.update_found', { version: update.tag }) }}</strong>
@@ -219,33 +238,50 @@ onMounted(() => {
               <button class="button button--ghost" type="button" @click="hideUpdate()">{{ t('status.update_hide') }}</button>
             </div>
           </div>
-          <button class="button button--ghost" type="button" :disabled="updateState === 'checking'" @click="checkUpdates()">
-            {{ t('status.update_check') }}
-          </button>
         </div>
-        <nav class="row" data-feature="H-V2OV-09">
-          <a :href="ISSUES_NEW_PAGE" target="_blank" rel="noopener noreferrer">{{ t('status.report_bug') }}</a>
-          <a :href="RELEASES_PAGE" target="_blank" rel="noopener noreferrer">{{ t('status.release_page') }}</a>
-        </nav>
-        <details class="details" data-feature="H-V2MNT-02">
-          <summary>{{ t('status.version_info') }}</summary>
-          <dl class="facts">
-            <dt>{{ t('status.version') }}</dt>
-            <dd>{{ metadata?.version || t('common.unknown') }}</dd>
-            <dt>{{ t('status.platform') }}</dt>
-            <dd>{{ metadata?.platform || t('common.unknown') }} {{ metadata?.architecture || '' }}</dd>
-            <dt>{{ t('status.branch') }}</dt>
-            <dd>{{ metadata?.branch || t('common.unknown') }}</dd>
-            <dt>{{ t('status.commit') }}</dt>
-            <dd><code>{{ metadata?.commit || t('common.unknown') }}</code></dd>
-            <dt>{{ t('status.release_date') }}</dt>
-            <dd>{{ metadata?.release_date || t('common.unknown') }}</dd>
-          </dl>
-          <a :href="update?.url || RELEASES_PAGE" target="_blank" rel="noopener noreferrer">{{ t('status.release_notes') }}</a>
-        </details>
+        <div class="card__foot">
+          <ActionRow :help="updateState === 'off' ? t('status.update_off_help') : undefined">
+            <button
+              class="button button--ghost"
+              type="button"
+              :disabled="updateState === 'checking'"
+              data-action="update-check"
+              @click="checkUpdates()"
+            >
+              <SwapText
+                tag="span"
+                :current="updateState === 'off' ? 'now' : 'check'"
+                :choices="[
+                  { key: 'check', text: t('status.update_check') },
+                  { key: 'now', text: t('status.update_check_now') },
+                ]"
+              />
+            </button>
+          </ActionRow>
+          <nav class="links" data-feature="H-V2OV-09">
+            <a :href="ISSUES_NEW_PAGE" target="_blank" rel="noopener noreferrer">{{ t('status.report_bug') }}</a>
+            <a :href="RELEASES_PAGE" target="_blank" rel="noopener noreferrer">{{ t('status.release_page') }}</a>
+          </nav>
+          <details class="details" data-feature="H-V2MNT-02">
+            <summary>{{ t('status.version_info') }}</summary>
+            <dl class="facts">
+              <dt>{{ t('status.version') }}</dt>
+              <dd>{{ metadata?.version || t('common.unknown') }}</dd>
+              <dt>{{ t('status.platform') }}</dt>
+              <dd>{{ metadata?.platform || t('common.unknown') }} {{ metadata?.architecture || '' }}</dd>
+              <dt>{{ t('status.branch') }}</dt>
+              <dd>{{ metadata?.branch || t('common.unknown') }}</dd>
+              <dt>{{ t('status.commit') }}</dt>
+              <dd><code>{{ metadata?.commit || t('common.unknown') }}</code></dd>
+              <dt>{{ t('status.release_date') }}</dt>
+              <dd>{{ metadata?.release_date || t('common.unknown') }}</dd>
+            </dl>
+            <a :href="update?.url || RELEASES_PAGE" target="_blank" rel="noopener noreferrer">{{ t('status.release_notes') }}</a>
+          </details>
+        </div>
       </section>
 
-      <section v-if="fatal.length" class="card card--error" data-card="S" data-feature="H-HOME-11">
+      <section v-if="fatal.length" class="card card--wide card--error" data-card="S" data-feature="H-HOME-11">
         <h2 class="card__title">{{ t('status.fatal_title') }}</h2>
         <pre class="log log--short">{{ fatal.join('\n') }}</pre>
         <RouterLink class="button button--ghost" to="/troubleshoot">{{ t('status.fatal_open') }}</RouterLink>
@@ -277,18 +313,18 @@ onMounted(() => {
             </button>
           </li>
         </ul>
-        <button
-          v-if="!sessionCount"
-          class="button button--danger"
-          type="button"
-          :disabled="!!stopReason"
-          :aria-disabled="!!stopReason"
-          :aria-describedby="stopReason ? 'reason-stop' : undefined"
-          @click="stopRtsp()"
-        >
-          {{ t('status.stop_stream') }}
-        </button>
-        <ReasonText id="reason-stop" :reason="sessionCount ? null : stopReason" />
+        <ActionRow v-if="!sessionCount" reason-id="reason-stop" :reason="stopReason">
+          <button
+            class="button button--danger"
+            type="button"
+            :disabled="!!stopReason"
+            :aria-disabled="!!stopReason"
+            :aria-describedby="stopReason ? 'reason-stop' : undefined"
+            @click="stopRtsp()"
+          >
+            {{ t('status.stop_stream') }}
+          </button>
+        </ActionRow>
       </section>
     </div>
   </div>

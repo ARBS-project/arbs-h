@@ -1,11 +1,13 @@
 <script setup lang="ts">
 // ARBS-H UI1b card V "화면(디스플레이)": H-SET-002, H-SET-003, H-HOME-05, H-V2SET-04, H-V2MNT-05.
 // D-UI-3 R9 (no snapshot) and R14 (Windows only).
+// 0.3.2 (H032 §3): the two top cards are halves of the same height, "화면 복구" is a wide card, and every help text is
+// under its buttons (ActionRow), never next to them.
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import { apiDelete, apiGet, apiPost } from '@/api/client';
-import ReasonText from '@/components/ReasonText.vue';
+import ActionRow from '@/components/ActionRow.vue';
 import { RESOLUTION_OPTIONS, VIRTUAL_DISPLAY_MODES } from '@/logic/config';
 import { firstReason, isWindows, offlineReason, snapshotReason } from '@/logic/rules';
 import { useHostStore } from '@/stores/host';
@@ -107,19 +109,29 @@ onMounted(loadGolden);
           <dt>{{ t('display.driver_active') }}</dt>
           <dd>{{ driver?.active || t('common.none') }}</dd>
         </dl>
-        <button class="button button--ghost" type="button" :disabled="!!busy || !!offline" @click="run('reset')">
-          {{ t('display.reset') }}
-        </button>
-        <small class="muted">{{ t('display.reset_help') }}</small>
+        <div class="card__foot">
+          <ActionRow :help="t('display.reset_help')" help-id="help-display-reset">
+            <button
+              class="button button--ghost"
+              type="button"
+              :disabled="!!busy || !!offline"
+              aria-describedby="help-display-reset"
+              data-action="display-reset"
+              @click="run('reset')"
+            >
+              {{ t('display.reset') }}
+            </button>
+          </ActionRow>
+        </div>
       </section>
 
-      <section class="card" data-card="V" data-feature="H-V2MNT-05">
+      <section class="card card--wide" data-card="V" data-feature="H-V2MNT-05">
         <h2 class="card__title">{{ t('display.recovery') }}</h2>
         <p class="muted">
           {{ golden?.exists ? t('display.snapshot_yes') : t('display.snapshot_no') }}
           <template v-if="golden?.out_of_date"> · {{ t('display.snapshot_old') }}</template>
         </p>
-        <div class="row">
+        <ActionRow reason-id="reason-snapshot" :reason="snapReason">
           <button
             v-if="!golden?.exists"
             class="button button--primary"
@@ -152,15 +164,20 @@ onMounted(loadGolden);
           >
             {{ t('display.delete') }}
           </button>
-        </div>
-        <ReasonText id="reason-snapshot" :reason="snapReason" />
+        </ActionRow>
         <div class="divider"></div>
-        <div data-feature="H-HOME-05">
-          <p class="muted">{{ t('display.terminate_help') }}</p>
-          <button class="button button--danger" type="button" :disabled="!!busy || !!offline" @click="run('terminate')">
+        <ActionRow :help="t('display.terminate_help')" help-id="help-display-terminate" data-feature="H-HOME-05">
+          <button
+            class="button button--danger"
+            type="button"
+            :disabled="!!busy || !!offline"
+            aria-describedby="help-display-terminate"
+            data-action="display-terminate"
+            @click="run('terminate')"
+          >
             {{ t('display.terminate') }}
           </button>
-        </div>
+        </ActionRow>
       </section>
     </div>
   </div>

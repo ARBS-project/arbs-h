@@ -11,9 +11,9 @@ param(
   [Parameter(Mandatory = $true)][string]$StageDir,
   [Parameter(Mandatory = $true)][string]$SetupExe,
   [string]$UninstallKeysFile = '',
-  [string]$Version = '0.3.1',
-  # H013 S11: commit the changes of this release start from (H031 0.3.1: v0.3.0 = 1fcfc4801; NET2 0.3.0: v0.2.2 = db6b5136f; H022 used v0.2.1 = abcf16b44; H021 used v0.2.0 = 5472d513a; UI1b used v0.1.3 = 9bf60beb9; H013 used v0.1.2 = 8967d7c87).
-  [string]$BaseCommit = '1fcfc48014c3202b7ef1e6acb3e0051bdcf4f83a'
+  [string]$Version = '0.3.2',
+  # H013 S11: commit the changes of this release start from (H032 0.3.2: v0.3.1 = f675a35f2; H031 0.3.1: v0.3.0 = 1fcfc4801; NET2 0.3.0: v0.2.2 = db6b5136f; H022 used v0.2.1 = abcf16b44; H021 used v0.2.0 = 5472d513a; UI1b used v0.1.3 = 9bf60beb9; H013 used v0.1.2 = 8967d7c87).
+  [string]$BaseCommit = 'f675a35f2d9a0ef6075ca106047f469682d235fc'
 )
 $ErrorActionPreference = 'Stop'
 $pkg = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)

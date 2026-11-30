@@ -9,6 +9,7 @@ import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 
 import { apiDelete, apiGet, apiPost } from '@/api/client';
+import ActionRow from '@/components/ActionRow.vue';
 import ReasonText from '@/components/ReasonText.vue';
 import {
   appBadge,
@@ -258,12 +259,12 @@ onMounted(async () => {
             </span>
           </li>
         </ul>
-        <div class="row" data-feature="H-V2LIB-03">
-          <span class="muted">{{ t('apps.showing', { visible: shown.length, total: apps.length }) }}</span>
-          <button v-if="shown.length < apps.length" class="button button--ghost" type="button" @click="pages++">
+        <ActionRow v-if="shown.length < apps.length" :help="t('apps.showing', { visible: shown.length, total: apps.length })" data-feature="H-V2LIB-03">
+          <button class="button button--ghost" type="button" @click="pages++">
             {{ t('apps.more') }}
           </button>
-        </div>
+        </ActionRow>
+        <p v-else class="muted" data-feature="H-V2LIB-03">{{ t('apps.showing', { visible: shown.length, total: apps.length }) }}</p>
         <details class="details">
           <summary>{{ t('apps.system_title') }}</summary>
           <p class="muted">{{ t('apps.system_help') }}</p>
@@ -343,12 +344,11 @@ onMounted(async () => {
             <span>{{ t('apps.cover') }}</span>
             <input v-model="edit.imagePath" class="input" />
           </label>
-          <div class="row">
+          <ActionRow :help="coverState ? t(`apps.cover_${coverState}`) : undefined">
             <button class="button button--ghost" type="button" :disabled="!edit.name.trim() || coverState === 'searching'" @click="findCovers()">
               {{ t('apps.cover_find') }}
             </button>
-            <span v-if="coverState" class="muted">{{ t(`apps.cover_${coverState}`) }}</span>
-          </div>
+          </ActionRow>
           <ul v-if="covers.length" class="covers">
             <li v-for="c in covers.slice(0, 8)" :key="c.key">
               <button class="cover" type="button" :disabled="busy === 'cover'" @click="pickCover(c)">
@@ -378,21 +378,27 @@ onMounted(async () => {
         </label>
         <ReasonText v-if="!pickReason" id="reason-app-haptics" :reason="hapticsReason" />
 
-        <div class="row">
-          <button
-            class="button button--primary"
-            type="button"
-            :disabled="!!busy || !!saveReason"
-            :aria-disabled="!!saveReason"
-            :aria-describedby="saveReason ? 'reason-app-save' : undefined"
-            data-action="app-save"
-            @click="saveApp()"
+        <div class="card__foot">
+          <ActionRow
+            reason-id="reason-app-save"
+            :reason="pickReason ? null : saveReason"
+            :reason-choices="['reason.need_app_name']"
+            :reason-ok="pickReason ? undefined : 'apps.save_ok'"
           >
-            {{ t('apps.save') }}
-          </button>
-          <RouterLink class="button button--ghost" to="/apps">{{ t('apps.back') }}</RouterLink>
+            <button
+              class="button button--primary"
+              type="button"
+              :disabled="!!busy || !!saveReason"
+              :aria-disabled="!!saveReason"
+              :aria-describedby="saveReason ? 'reason-app-save' : undefined"
+              data-action="app-save"
+              @click="saveApp()"
+            >
+              {{ t('apps.save') }}
+            </button>
+            <RouterLink class="button button--ghost" to="/apps">{{ t('apps.back') }}</RouterLink>
+          </ActionRow>
         </div>
-        <ReasonText v-if="!pickReason" id="reason-app-save" :reason="saveReason" />
       </section>
     </div>
   </div>

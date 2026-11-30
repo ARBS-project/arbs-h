@@ -4,6 +4,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
+import ReasonText from '@/components/ReasonText.vue';
 import type { SettingKey } from '@/logic/config';
 import { unchangedReason } from '@/logic/rules';
 import { useHostStore } from '@/stores/host';
@@ -24,6 +25,7 @@ const entries: { key: SettingKey; label: string; to: string }[] = [
   { key: 'virtual_display_mode', label: 'display.mode', to: '/display' },
   { key: 'dd_resolution_option', label: 'display.resolution', to: '/display' },
   { key: 'arbs_webui_default', label: 'account.default_ui', to: '/account' },
+  { key: 'arbs_webui_update_check', label: 'account.update_check', to: '/account' },
   { key: 'session_history_enabled', label: 'stats.history_enabled', to: '/stats' },
   { key: 'session_history_ttl_days', label: 'stats.history_ttl', to: '/stats' },
 ];
@@ -109,6 +111,7 @@ onMounted(() => {
         {{ t('common.restart') }}
       </button>
     </div>
-    <p v-if="saveReason" id="reason-save" class="reason savebar__reason">{{ t(saveReason) }}</p>
+    <!-- H032 §3-2: the line keeps its place (no changes <-> changes), so the bar never changes height. -->
+    <ReasonText id="reason-save" class="savebar__reason" :reason="saveReason" :choices="['reason.no_changes']" ok="save.discard_hint" />
   </section>
 </template>

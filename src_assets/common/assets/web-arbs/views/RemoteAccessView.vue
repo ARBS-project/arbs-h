@@ -6,15 +6,20 @@
 // 3b = router settings only, 4 = "밖에서 접속" (router's outside address read-only from the router or typed in, value for
 // Moonlight, PIN, new pairing off, result), 5 = "마무리" (summary; changed settings only inside a closed advanced box).
 // Step IDs are unchanged (bookmarks and the ?step=5&prev_port= link after a port change keep working).
-import { computed, onMounted, ref, watch } from 'vue';
+// 0.3.2 (H032, docs/analysis/H032.md §1-2, §2): "보기" is a toggle (보기 / 가리기, hidden again on every step move), a
+// "this is not automatic" notice on the first step, and a badge on every step title: 직접 하기 / ARBS-H가 확인 /
+// ARBS-H가 자동 요청 (UPnP only).
+import { computed, onMounted, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 
 import { apiGet, apiPatch } from '@/api/client';
-import HoldReveal from '@/components/HoldReveal.vue';
+import RevealToggle from '@/components/RevealToggle.vue';
 import ReasonText from '@/components/ReasonText.vue';
 import RemoteDiagram from '@/components/RemoteDiagram.vue';
+import StepBadges from '@/components/StepBadges.vue';
 import type { PatchResult } from '@/logic/config';
+import { REVEAL_RESET } from '@/logic/reveal';
 import {
   ARBS_PORT,
   CHANGES_KEY,
@@ -85,6 +90,9 @@ const newPort = ref(String(ARBS_PORT));
 const wan = ref<RouterWan | null>(null);
 const wanAsking = ref(false);
 const manual = ref('');
+// H032 §1: every move of the wizard hides the shown addresses (RevealToggle watches this number).
+const revealReset = ref(0);
+provide(REVEAL_RESET, revealReset);
 
 function storage(): Storage | null {
   try {
@@ -125,6 +133,15 @@ const wanNotPublic = computed(() => wan.value?.state === 'ok' && (wan.value.kind
 const manualOut = computed(() => outsideValue(manual.value, base.value));
 const summary = computed(() => finishSummary(progress.value, base.value, pairingOn.value));
 const prevPortLink = computed(() => parsePrevPort(route.query.prev_port) !== null);
+/** Step 2 answer box: every possible text in one cell (H032 §3-2), the current one visible. */
+const RECOMMEND_CHOICES = [
+  { key: 'tailscale_unknown', text: 'remote.s2_result_tailscale', unknown: true },
+  { key: 'tailscale', text: 'remote.s2_result_tailscale', unknown: false },
+  { key: 'forward', text: 'remote.s2_result_forward', unknown: false },
+] as const;
+const recommendNow = computed(() =>
+  advice.value.method === 'forward' ? 'forward' : advice.value.notes.includes('unknown_means_tailscale') ? 'tailscale_unknown' : 'tailscale',
+);
 
 function raw(key: WizardKey): string {
   const value = config.value[key];
@@ -190,6 +207,7 @@ function go(next: Step, nextVia?: Via): void {
     query.via = nextVia;
     progress.value = { ...progress.value, via: nextVia };
   }
+  revealReset.value += 1;
   void router.replace({ path: '/remote', query });
   window.scrollTo(0, 0);
 }
@@ -246,6 +264,17 @@ onMounted(async () => {
       <p class="muted">{{ t('remote.lead') }}</p>
     </header>
 
+    <!-- H032 §2: before choosing a method, say clearly that this guide changes nothing on the router or firewall. -->
+    <section v-if="step === '0'" class="banner banner--warn remote__notice" data-remote-notice role="note" aria-labelledby="remote-notice-title">
+      <h2 id="remote-notice-title" class="remote__notice-title">{{ t('remote.notice_title') }}</h2>
+      <i18n-t keypath="remote.notice_text" tag="p" scope="global">
+        <template #self>
+          <strong>{{ t('remote.notice_self') }}</strong>
+        </template>
+      </i18n-t>
+      <p class="muted" data-notice-firewall>{{ t('remote.notice_firewall') }}</p>
+    </section>
+
     <nav class="remote__steps" :aria-label="t('remote.steps_label')">
       <button
         v-for="s in STEPS"
@@ -287,7 +316,7 @@ onMounted(async () => {
 
     <!-- 1 check -->
     <section v-if="step === '1'" class="card" data-remote-step="1">
-      <h2 class="card__title">{{ t('remote.s1_title') }}</h2>
+      <h2 class="card__title">{{ t('remote.s1_title') }} <StepBadges step="1" /></h2>
       <p class="muted">{{ t('remote.s1_lead') }}</p>
       <p v-if="diag?.source === 'config'" class="banner banner--warn" data-diag-fallback>{{ t('remote.s1_fallback') }}</p>
       <ul class="list remote__checks">
@@ -317,7 +346,7 @@ onMounted(async () => {
 
     <!-- 2 choose -->
     <section v-if="step === '2'" class="card" data-remote-step="2">
-      <h2 class="card__title">{{ t('remote.s2_title') }}</h2>
+      <h2 class="card__title">{{ t('remote.s2_title') }} <StepBadges step="2" /></h2>
       <p><strong>{{ t('remote.s2_recommend') }}</strong></p>
       <p class="muted">{{ t('remote.s2_other') }}</p>
       <fieldset class="fieldset">
@@ -338,37 +367,62 @@ onMounted(async () => {
           </label>
         </div>
       </fieldset>
-      <p class="banner banner--ok" :data-recommend="advice.method">
-        {{ advice.method === 'tailscale' ? t('remote.s2_result_tailscale') : t('remote.s2_result_forward') }}
+      <!-- H032 §3-2: the answer box keeps the height of its longest text, so the method cards below never move. -->
+      <p class="banner banner--ok swap" :data-recommend="advice.method">
+        <span
+          v-for="r in RECOMMEND_CHOICES"
+          :key="r.key"
+          class="swap__item"
+          :class="{ 'swap__item--off': r.key !== recommendNow }"
+          :aria-hidden="r.key === recommendNow ? undefined : 'true'"
+          :data-swap="r.key"
+        >
+          {{ t(r.text) }}
+          <template v-if="r.unknown">
+            <br />
+            <span data-note="unknown_means_tailscale">{{ t('remote.n_unknown_means_tailscale') }}</span>
+          </template>
+        </span>
       </p>
-      <p v-for="n in advice.notes" :key="n" class="muted" :data-note="n">{{ t(`remote.n_${n}`) }}</p>
+      <p v-for="n in advice.notes.filter((x) => x !== 'unknown_means_tailscale')" :key="n" class="muted" :data-note="n">
+        {{ t(`remote.n_${n}`) }}
+      </p>
       <div class="grid remote__methods">
-        <div class="card remote__method" data-method="tailscale">
+        <div class="card card--inner remote__method" data-method="tailscale">
           <h3 class="card__title">{{ t('remote.m_tailscale') }}</h3>
           <p class="muted">{{ t('remote.m_tailscale_text') }}</p>
-          <button class="button button--primary" type="button" @click="go('3a', 'tailscale')">{{ t('remote.go_3a') }}</button>
+          <div class="card__foot">
+            <button class="button button--primary" type="button" @click="go('3a', 'tailscale')">{{ t('remote.go_3a') }}</button>
+          </div>
         </div>
-        <div class="card remote__method" data-method="forward">
+        <div class="card card--inner remote__method" data-method="forward">
           <h3 class="card__title">{{ t('remote.m_forward') }}</h3>
           <p class="muted">{{ t('remote.m_forward_text') }}</p>
-          <button class="button button--ghost" type="button" @click="go('3b', 'forward')">{{ t('remote.go_3b') }}</button>
+          <div class="card__foot">
+            <button class="button button--ghost" type="button" @click="go('3b', 'forward')">{{ t('remote.go_3b') }}</button>
+          </div>
         </div>
-        <div class="card remote__method" data-method="upnp">
+        <div class="card card--inner remote__method" data-method="upnp">
           <h3 class="card__title">{{ t('remote.m_upnp') }}</h3>
           <p class="muted">{{ t('remote.m_upnp_text') }}</p>
-          <button class="button button--ghost" type="button" @click="go('3c', 'upnp')">{{ t('remote.go_3c') }}</button>
+          <p data-upnp-auto>{{ t('remote.m_upnp_auto') }}</p>
+          <div class="card__foot">
+            <button class="button button--ghost" type="button" @click="go('3c', 'upnp')">{{ t('remote.go_3c') }}</button>
+          </div>
         </div>
-        <div class="card remote__method" data-method="port">
+        <div class="card card--inner remote__method" data-method="port">
           <h3 class="card__title">{{ t('remote.m_port') }}</h3>
           <p class="muted">{{ t('remote.m_port_text') }}</p>
-          <button class="button button--ghost" type="button" @click="go('3d')">{{ t('remote.go_3d') }}</button>
+          <div class="card__foot">
+            <button class="button button--ghost" type="button" @click="go('3d')">{{ t('remote.go_3d') }}</button>
+          </div>
         </div>
       </div>
     </section>
 
     <!-- 3a Tailscale -->
     <section v-if="step === '3a'" class="card" data-remote-step="3a">
-      <h2 class="card__title">{{ t('remote.s3a_title') }}</h2>
+      <h2 class="card__title">{{ t('remote.s3a_title') }} <StepBadges step="3a" /></h2>
       <RemoteDiagram kind="vpn" />
       <ol class="steps">
         <li>
@@ -380,7 +434,7 @@ onMounted(async () => {
         </li>
         <li>
           {{ t('remote.s3a_2') }}
-          <HoldReveal v-if="tailnet" data-tailnet :value="tailnet.address" :label="t('remote.addr_label')" :format="forMoonlight" copy />
+          <RevealToggle v-if="tailnet" data-tailnet :value="tailnet.address" :label="t('remote.addr_label')" :format="forMoonlight" copy />
           <p v-else class="banner banner--warn" data-tailnet-none>{{ t('remote.s3a_no_addr') }}</p>
           <p v-if="base !== DEFAULT_PORT" class="muted" data-port-suffix>{{ t('remote.port_suffix_note', { port: base }) }}</p>
           <p class="muted">{{ t('remote.share_warning') }}</p>
@@ -396,7 +450,7 @@ onMounted(async () => {
       </ol>
       <p class="muted" data-web-via-tailnet>{{ where === 'cgnat' ? t('remote.s3a_web_yes') : t('remote.s3a_web_no') }}</p>
       <div class="divider"></div>
-      <h3 class="card__title">{{ t('remote.s3a_enc_title') }}</h3>
+      <h3 class="card__subtitle">{{ t('remote.s3a_enc_title') }}</h3>
       <p class="muted">{{ t('remote.s3a_enc') }}</p>
       <p data-lan-enc>{{ t('remote.now_value', { value: valueText('lan_encryption_mode', lanEnc) }) }}</p>
       <div class="row">
@@ -429,13 +483,13 @@ onMounted(async () => {
 
     <!-- 3b port forwarding: router settings only (H031 F2) -->
     <section v-if="step === '3b'" class="card" data-remote-step="3b">
-      <h2 class="card__title">{{ t('remote.s3b_title') }}</h2>
+      <h2 class="card__title">{{ t('remote.s3b_title') }} <StepBadges step="3b" /></h2>
       <p class="banner banner--ok" data-3b-lead>{{ t('remote.s3b_lead') }}</p>
       <RemoteDiagram kind="forward" />
       <ol class="steps">
         <li>
           {{ t('remote.s3b_1') }}
-          <HoldReveal v-if="local" data-local :value="local.address" :label="t('remote.s3b_local')" />
+          <RevealToggle v-if="local" data-local :value="local.address" :label="t('remote.s3b_local')" />
         </li>
         <li>
           {{ t('remote.s3b_2') }}
@@ -465,7 +519,7 @@ onMounted(async () => {
         </li>
         <li data-3b-double>
           {{ t('remote.s3b_3') }}
-          <h3 class="card__title">{{ t('remote.s3b_guides') }}</h3>
+          <h3 class="card__subtitle">{{ t('remote.s3b_guides') }}</h3>
           <ul class="remote__guides">
             <li v-for="g in guides" :key="g.id">
               <a :href="g.url" target="_blank" rel="noopener noreferrer" :data-guide="g.id">{{ g.label }}</a>
@@ -485,7 +539,7 @@ onMounted(async () => {
 
     <!-- 3c UPnP -->
     <section v-if="step === '3c'" class="card" data-remote-step="3c">
-      <h2 class="card__title">{{ t('remote.s3c_title') }}</h2>
+      <h2 class="card__title">{{ t('remote.s3c_title') }} <StepBadges step="3c" /></h2>
       <p class="banner banner--warn">{{ t('remote.s3c_warn') }}</p>
       <p><strong>{{ t('remote.s3c_policy') }}</strong></p>
       <p class="muted">{{ t('remote.s3c_restart') }}</p>
@@ -536,7 +590,7 @@ onMounted(async () => {
 
     <!-- 3d port change -->
     <section v-if="step === '3d'" class="card" data-remote-step="3d">
-      <h2 class="card__title">{{ t('remote.s3d_title') }}</h2>
+      <h2 class="card__title">{{ t('remote.s3d_title') }} <StepBadges step="3d" /></h2>
       <p class="banner banner--ok" data-port-benefit>{{ t('remote.s3d_benefit') }}</p>
       <p data-port-now>{{ t('remote.s3d_now', { port: base }) }}</p>
       <label class="field">
@@ -564,12 +618,12 @@ onMounted(async () => {
         </button>
       </div>
       <template v-if="preview">
-        <h3 class="card__title">{{ t('remote.s3d_preview') }}</h3>
+        <h3 class="card__subtitle">{{ t('remote.s3d_preview') }}</h3>
         <p class="muted" data-port-preview>
           TCP {{ preview.tcp.map((p) => p.port).join(', ') }} · UDP {{ preview.udp.map((p) => p.port).join(', ') }}
         </p>
       </template>
-      <h3 class="card__title">{{ t('remote.s3d_effects') }}</h3>
+      <h3 class="card__subtitle">{{ t('remote.s3d_effects') }}</h3>
       <ul class="steps">
         <li>{{ t('remote.s3d_e1') }}</li>
         <li>{{ t('remote.s3d_e2') }}</li>
@@ -602,13 +656,13 @@ onMounted(async () => {
 
     <!-- 4 try from outside (H031 F3) -->
     <section v-if="step === '4'" class="card" data-remote-step="4" :data-via="via">
-      <h2 class="card__title">{{ t('remote.s4_title') }}</h2>
+      <h2 class="card__title">{{ t('remote.s4_title') }} <StepBadges step="4" /></h2>
       <ol class="steps">
         <li data-s4="network">{{ t('remote.s4_1') }}</li>
         <li data-s4="value">
           {{ t('remote.s4_2') }}
           <template v-if="via === 'tailscale'">
-            <HoldReveal v-if="tailnet" data-s4-tailnet :value="tailnet.address" :label="t('remote.s4_value_label')" :format="forMoonlight" copy />
+            <RevealToggle v-if="tailnet" data-s4-tailnet :value="tailnet.address" :label="t('remote.s4_value_label')" :format="forMoonlight" copy />
             <p v-else class="banner banner--warn" data-tailnet-none>{{ t('remote.s3a_no_addr') }}</p>
             <p v-if="base !== DEFAULT_PORT" class="muted" data-port-suffix>{{ t('remote.port_suffix_note', { port: base }) }}</p>
           </template>
@@ -617,8 +671,8 @@ onMounted(async () => {
             <p v-if="wanAsking" class="muted" data-wan-state="asking" role="status">{{ t('remote.s4_wan_asking') }}</p>
             <template v-else-if="wanPublic && wan">
               <p class="muted" data-wan-state="ok" role="status">{{ t('remote.s4_wan_ok') }}</p>
-              <HoldReveal data-wan-address :value="wan.address" :label="t('remote.s4_wan_label')" />
-              <HoldReveal data-outside-value :value="wan.address" :label="t('remote.s4_value_label')" :format="forMoonlight" copy />
+              <RevealToggle data-wan-address :value="wan.address" :label="t('remote.s4_wan_label')" />
+              <RevealToggle data-outside-value :value="wan.address" :label="t('remote.s4_value_label')" :format="forMoonlight" copy />
             </template>
             <template v-else-if="wanNotPublic">
               <div class="banner banner--warn" data-wan-state="private" role="status">
@@ -637,7 +691,7 @@ onMounted(async () => {
               </button>
             </div>
             <div v-if="!wanAsking && wan && !wanPublic" class="remote__manual" data-manual>
-              <h3 class="card__title">{{ t('remote.s4_manual_title') }}</h3>
+              <h3 class="card__subtitle">{{ t('remote.s4_manual_title') }}</h3>
               <p class="muted">{{ t('remote.s4_manual_help') }}</p>
               <template v-if="EXTERNAL_CHECK_URL">
                 <p class="muted">{{ t('remote.s4_check_consent') }}</p>
@@ -662,7 +716,7 @@ onMounted(async () => {
               <p v-if="manualOut.error && manualOut.error !== 'empty'" id="reason-outside" class="reason" :data-outside-error="manualOut.error">
                 {{ t(`remote.s4_manual_e_${manualOut.error}`) }}
               </p>
-              <HoldReveal v-if="manualOut.host" data-manual-value :value="manualOut.host" :label="t('remote.s4_value_label')" :format="forMoonlight" copy />
+              <RevealToggle v-if="manualOut.host" data-manual-value :value="manualOut.host" :label="t('remote.s4_value_label')" :format="forMoonlight" copy />
               <p v-if="manualOut.value && manualOut.portReplaced" class="muted" data-port-replaced>
                 {{ t('remote.s4_manual_port_replaced', { port: base }) }}
               </p>
@@ -723,7 +777,7 @@ onMounted(async () => {
           </div>
           <p v-if="progress.result === 'ok'" class="banner banner--ok" data-result-ok>{{ t('remote.s4_ok_text') }}</p>
           <template v-if="progress.result === 'fail'">
-            <h3 class="card__title">{{ t('remote.s4_fail_title') }}</h3>
+            <h3 class="card__subtitle">{{ t('remote.s4_fail_title') }}</h3>
             <ul class="list list--warn" data-causes>
               <li>{{ t('remote.f_cgnat') }}</li>
               <li>{{ t('remote.f_double') }}</li>
@@ -746,7 +800,7 @@ onMounted(async () => {
 
     <!-- 5 finish (H031 F4) -->
     <section v-if="step === '5'" class="card" data-remote-step="5">
-      <h2 class="card__title">{{ t('remote.s5_title') }}</h2>
+      <h2 class="card__title">{{ t('remote.s5_title') }} <StepBadges step="5" /></h2>
       <p class="banner banner--ok" data-done><strong>{{ t('remote.s5_done') }}</strong> {{ t('remote.s5_done_lead') }}</p>
       <div class="table-wrap">
         <table class="table remote__summary" data-summary>

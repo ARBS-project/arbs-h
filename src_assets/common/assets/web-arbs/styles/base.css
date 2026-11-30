@@ -1,4 +1,20 @@
 /* ARBS-H UI1b: layout and controls. Cards stack in one column on narrow screens. */
+/* 0.3.2 (H032 §3, docs/analysis/H032.md §3-1): one set of card measures for every page (no per-page overrides). Card
+   widths come from the .grid only: wide (whole row, card--wide), half (default) and third (card--third); cards in one
+   row are the same height. Below 860px (the only width breakpoint) every card is one column. */
+:root {
+  --arbs-card-pad: 1rem 1.1rem;
+  --arbs-card-gap: 1rem;
+  --arbs-card-title-size: 1.05rem;
+  --arbs-card-title-gap: 0.6rem;
+  --arbs-subtitle-size: 0.98rem;
+  --arbs-stack: 0.75rem;
+  --arbs-help-gap: 0.25rem;
+}
+/* H032 §3-2 (S4): the page width never changes when a scroll bar comes or goes (no re-wrapping of every text). */
+html {
+  scrollbar-gutter: stable;
+}
 *,
 *::before,
 *::after {
@@ -171,14 +187,27 @@ code {
 }
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
-  gap: 1rem;
-  align-items: start;
+  /* 6 equal columns: half = 3, third = 2, wide = all. minmax(0, 1fr): content never widens a column. */
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--arbs-card-gap);
+  align-items: stretch;
+}
+.grid > * {
+  grid-column: span 3;
+}
+.grid > .card--third {
+  grid-column: span 2;
+}
+.grid > .card--wide {
+  grid-column: 1 / -1;
 }
 
-/* cards */
+/* cards: content from the top, a .card__foot (button row) at the bottom, same spacing everywhere */
 .card {
-  padding: 1rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--arbs-card-pad);
   border: 1px solid var(--arbs-border);
   border-radius: 0.75rem;
   background: var(--arbs-surface);
@@ -187,15 +216,25 @@ code {
 .card--wide {
   grid-column: 1 / -1;
 }
-.card--narrow {
-  max-width: 32rem;
-}
 .card--error {
   border-color: var(--arbs-danger);
 }
+/* a card inside a card (remote access method choices) */
+.card--inner {
+  background: var(--arbs-bg);
+  box-shadow: none;
+}
+.card--muted {
+  background: var(--arbs-surface-2);
+  box-shadow: none;
+}
 .card__title {
-  margin: 0 0 0.6rem;
-  font-size: 1.05rem;
+  margin: 0;
+  font-size: var(--arbs-card-title-size);
+}
+.card__subtitle {
+  margin: var(--arbs-stack) 0 0.3rem;
+  font-size: var(--arbs-subtitle-size);
 }
 .divider {
   height: 1px;
@@ -388,6 +427,8 @@ input[type='range'] {
   color: var(--arbs-text);
   font: inherit;
   font-size: 0.85rem;
+  /* H032 §3-2 (S1): same weight pressed or not, so choosing never changes the button widths. */
+  font-weight: 600;
   cursor: pointer;
 }
 .segmented__item + .segmented__item {
@@ -396,7 +437,6 @@ input[type='range'] {
 .segmented__item[aria-pressed='true'] {
   background: var(--arbs-primary-bg);
   color: var(--arbs-on-primary);
-  font-weight: 700;
 }
 .details {
   margin-top: 0.75rem;
@@ -528,6 +568,8 @@ input[type='range'] {
 
 /* logs */
 .log {
+  /* H032 §3-2: fixed height, so a filter that shows fewer lines does not shrink the card. */
+  height: 28rem;
   max-height: 28rem;
   overflow: auto;
   padding: 0.5rem;
@@ -540,6 +582,7 @@ input[type='range'] {
   word-break: break-word;
 }
 .log--short {
+  height: auto;
   max-height: 10rem;
   margin: 0 0 0.5rem;
 }
@@ -672,13 +715,10 @@ input[type='range'] {
   padding-top: 0.9rem;
   border-top: 1px solid var(--arbs-border);
 }
-.stats-session__title {
-  margin: 0 0 0.4rem;
-  font-size: 0.98rem;
-}
 .stats {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  /* H032 §3-1: statistics numbers are thirds (one column on narrow screens). */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.5rem 1rem;
   margin: 0.4rem 0;
 }
@@ -781,7 +821,8 @@ input[type='range'] {
   border-color: var(--arbs-tint-bar);
   background: var(--arbs-primary-tint);
   color: var(--arbs-primary);
-  font-weight: 700;
+  /* H032 §3-2 (S1): no bolder text (that re-wrapped the step row); a thicker ring drawn inside the same box instead. */
+  box-shadow: inset 0 0 0 1px var(--arbs-tint-bar);
 }
 .remote__never-list {
   margin: 0.2rem 0;
@@ -809,13 +850,8 @@ input[type='range'] {
   word-break: normal;
   font-variant-numeric: tabular-nums;
 }
-/* 0.3.1 (H031 F1): press-and-hold button: no long-press menu, no text selection, no scrolling from this button. */
-.remote__reveal {
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-}
+/* 0.3.2 (H032 §1): "보기 / 가리기" toggle. The label is a SwapText, so the button keeps the width of the longer word
+   and the copy button next to it never moves. */
 .remote__manual {
   display: grid;
   gap: 0.4rem;
@@ -838,12 +874,13 @@ input[type='range'] {
   padding: 0;
   list-style: none;
 }
-.remote__methods {
-  margin-top: 0.75rem;
+/* H032 §2: the notice before the wizard starts (warning colours, thick left edge). */
+.remote__notice {
+  border-left-width: 6px;
 }
-.remote__method {
-  background: var(--arbs-bg);
-  box-shadow: none;
+.remote__notice-title {
+  margin: 0 0 0.25rem;
+  font-size: var(--arbs-card-title-size);
 }
 .remote__checks .grade {
   margin-left: 0;
@@ -901,6 +938,100 @@ input[type='range'] {
   font-weight: 700;
 }
 
+/* H032 §3-2: text that depends on a value without moving anything (components/SwapText.vue, ReasonText choices):
+   every choice sits in the same grid cell, only the current one is visible, so the box keeps the longest height. */
+.swap {
+  display: grid;
+}
+.swap__item {
+  grid-area: 1 / 1;
+}
+.swap__item--off {
+  visibility: hidden;
+}
+.reason--kept::before {
+  content: none;
+}
+.reason--kept .swap__item--reason::before {
+  content: 'ⓘ ';
+  color: var(--arbs-primary);
+}
+/* H032 §3-3: buttons first, their help under them (components/ActionRow.vue). */
+.action > .row {
+  margin: 0;
+}
+.action__help {
+  margin: var(--arbs-help-gap) 0 0;
+  font-size: 0.85rem;
+}
+.action > .reason {
+  margin: var(--arbs-help-gap) 0 0;
+}
+/* links under a card's buttons (status: bug report, all releases): same gaps as the footer links */
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+}
+.badge--step {
+  font-weight: 600;
+  vertical-align: 0.15em;
+}
+.badge[data-step-badge='self'] {
+  border-color: var(--arbs-warn-border);
+}
+.badge[data-step-badge='check'] {
+  border-color: var(--arbs-ok);
+}
+.badge[data-step-badge='auto'] {
+  border-color: var(--arbs-primary);
+  color: var(--arbs-primary);
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
+/* H032 §3-2 (C12): short notices float above the save bar instead of being inserted at the top of the page. */
+.toast {
+  position: fixed;
+  right: 1rem;
+  bottom: 5.5rem;
+  z-index: 40;
+  max-width: min(28rem, calc(100% - 2rem));
+  margin: 0;
+  box-shadow: var(--arbs-shadow);
+}
+
+/* H032 §3-1: one spacing rule inside every card (and its foot). Placed after the control rules so it wins over their
+   own outer margins; flex items do not collapse margins, so every gap is exactly --arbs-stack. */
+.card > *,
+.card__foot > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.card > * + *,
+.card__foot > * + * {
+  margin-top: var(--arbs-stack);
+}
+.card > .card__title + * {
+  margin-top: var(--arbs-card-title-gap);
+}
+.card > .card__foot {
+  margin-top: auto;
+  padding-top: var(--arbs-stack);
+}
+.card > .button,
+.card > .segmented {
+  align-self: flex-start;
+}
+/* a block of lines inside a card that is not itself a card child (status: update state + found banner) */
+.stack > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.stack > * + * {
+  margin-top: var(--arbs-stack);
+}
+
 /* narrow screens (phone remote management): one column, menu as a drawer */
 @media (max-width: 860px) {
   /* 0.3.1: a long IPv6 value may wrap on a phone (the pointer is captured, so the button moving does not hide it). */
@@ -930,8 +1061,16 @@ input[type='range'] {
   .shell--nav-open .nav {
     display: block;
   }
-  .grid {
-    grid-template-columns: 1fr;
+  .grid > *,
+  .grid > .card--third,
+  .grid > .card--wide {
+    grid-column: 1 / -1;
+  }
+  .stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .toast {
+    bottom: 11rem;
   }
   .shell__main {
     padding: 0.9rem;

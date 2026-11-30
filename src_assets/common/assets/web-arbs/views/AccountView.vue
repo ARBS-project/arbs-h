@@ -2,11 +2,13 @@
 // ARBS-H UI1b card U "계정·화면 모양": H-NAV-08, H-V2NAV-07 (logout), H-NAV-11, H-V2NAV-05 (theme),
 // H-V2MNT-07 (password), plus the new default UI choice (arbs_webui_default).
 // Sign-in / first account (H-NAV-12, H-AUTH-01/02, H-V2AUTH-01/02) are in LoginOverlay.
+// 0.3.2 (H032): "업데이트 확인" switch (server setting arbs_webui_update_check, H032 §4), help under the buttons, and the
+// password reason line keeps its place while typing (ReasonText choices + ok text).
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import { ApiError, apiPost } from '@/api/client';
-import ReasonText from '@/components/ReasonText.vue';
+import ActionRow from '@/components/ActionRow.vue';
 import { WEBUI_DEFAULTS, type WebUiDefault } from '@/logic/config';
 import { firstReason, offlineReason, passwordReason } from '@/logic/rules';
 import type { ThemePreference } from '@/logic/theme';
@@ -19,6 +21,8 @@ const host = useHostStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
 const themes: ThemePreference[] = ['light', 'dark', 'system'];
+/** Every reason the password button can show (the line keeps the height of the longest one). */
+const PASSWORD_REASONS = ['reason.offline', 'reason.need_username', 'reason.need_password', 'reason.password_mismatch'];
 
 const form = ref({ currentUsername: '', currentPassword: '', newUsername: '', newPassword: '', confirmPassword: '' });
 const busy = ref(false);
@@ -91,6 +95,36 @@ async function changePassword(): Promise<void> {
         <small class="muted">{{ t('theme.help') }}</small>
       </section>
 
+      <section class="card" data-card="U" data-update-card>
+        <h2 class="card__title">{{ t('account.update_check') }}</h2>
+        <label class="switch">
+          <input
+            type="checkbox"
+            role="switch"
+            :checked="settings.draft.arbs_webui_update_check"
+            aria-describedby="help-update-check"
+            data-setting="arbs_webui_update_check"
+            @change="settings.set('arbs_webui_update_check', ($event.target as HTMLInputElement).checked)"
+          />
+          <span>
+            <strong>{{ t('account.update_check_switch') }}</strong>
+            <small id="help-update-check" class="muted">{{ t('account.update_check_help') }}</small>
+          </span>
+        </label>
+        <small class="muted" data-update-server-note>{{ t('account.update_check_server') }}</small>
+      </section>
+
+      <section class="card" data-card="U" data-feature="H-NAV-08" data-feature-2="H-V2NAV-07">
+        <h2 class="card__title">{{ t('account.session') }}</h2>
+        <div class="card__foot">
+          <ActionRow :help="t('account.logout_help')" help-id="help-logout">
+            <button class="button button--ghost" type="button" aria-describedby="help-logout" data-action="logout" @click="host.logout()">
+              {{ t('account.logout') }}
+            </button>
+          </ActionRow>
+        </div>
+      </section>
+
       <section class="card" data-card="U" data-feature="H-V2MNT-07">
         <h2 class="card__title">{{ t('account.password') }}</h2>
         <label class="field">
@@ -113,26 +147,21 @@ async function changePassword(): Promise<void> {
           <span>{{ t('account.confirm_password') }}</span>
           <input v-model="form.confirmPassword" class="input" type="password" autocomplete="new-password" />
         </label>
-        <button
-          class="button button--primary"
-          type="button"
-          :disabled="busy || !!reason"
-          :aria-disabled="!!reason"
-          :aria-describedby="reason ? 'reason-password' : undefined"
-          data-action="password"
-          @click="changePassword()"
-        >
-          {{ t('account.change_password') }}
-        </button>
-        <ReasonText id="reason-password" :reason="reason" />
-      </section>
-
-      <section class="card" data-card="U" data-feature="H-NAV-08" data-feature-2="H-V2NAV-07">
-        <h2 class="card__title">{{ t('account.session') }}</h2>
-        <p class="muted">{{ t('account.logout_help') }}</p>
-        <button class="button button--ghost" type="button" data-action="logout" @click="host.logout()">
-          {{ t('account.logout') }}
-        </button>
+        <div class="card__foot">
+          <ActionRow reason-id="reason-password" :reason="reason" :reason-choices="PASSWORD_REASONS" reason-ok="account.password_ok">
+            <button
+              class="button button--primary"
+              type="button"
+              :disabled="busy || !!reason"
+              :aria-disabled="!!reason"
+              aria-describedby="reason-password"
+              data-action="password"
+              @click="changePassword()"
+            >
+              {{ t('account.change_password') }}
+            </button>
+          </ActionRow>
+        </div>
       </section>
     </div>
   </div>
