@@ -63,6 +63,7 @@ extern "C" {
 #include "pyrowave_protocol.h"
 #include "remote_display_topology.h"
 #include "rtsp.h"
+#include "arbs_connection_attempt.h"  // ARBS-H 0.3.3 H033 #2/#3
 #include "arbs_listener_status.h"  // ARBS-H 0.3.0 S4
 #include "rtsp_pending_policy.h"
 #include "send_result_observation.h"
@@ -1118,6 +1119,7 @@ namespace stream {
         }
 
         session_p->control.peer = peer;
+        arbs::attempt::last().mark(arbs::attempt::port_e::control, arbs::attempt::clock::now());  // H033 #3: control stream matched
 
         // Use the local address from the control connection as the source address
         // for other communications to the client. This is necessary to ensure
@@ -3577,12 +3579,36 @@ namespace stream {
 
     auto start_time = std::chrono::steady_clock::now();
     auto current_time = start_time;
+    // ARBS-H 0.3.3 (H033 #2, EA-H033-R-01): the video ping came in but nothing reached the audio port after 5 s ->
+    // name UDP <base+11> in the log and the ARBS WebUI before the Initial Ping Timeout ends the session.
+    bool audio_warning_pending = type == socket_e::audio;
 
     while (current_time - start_time < config::stream.ping_timeout) {
       auto delta_time = current_time - start_time;
 
-      auto msg_opt = messages->pop(config::stream.ping_timeout - delta_time);
+      auto wait = std::chrono::duration_cast<std::chrono::nanoseconds>(config::stream.ping_timeout - delta_time);
+      if (audio_warning_pending) {
+        // Wake at the warning point, then every 250 ms (the video ping may still be on its way).
+        const auto until_warning = std::chrono::duration_cast<std::chrono::nanoseconds>(arbs::attempt::audio_warning_after - delta_time);
+        wait = std::min(wait, std::max(until_warning, std::chrono::nanoseconds {250ms}));
+      }
+      auto msg_opt = messages->pop(wait);
       if (!msg_opt) {
+        current_time = std::chrono::steady_clock::now();
+        if (audio_warning_pending && messages->running()) {
+          const auto audio_datagrams = recv_counter.load(std::memory_order_relaxed) - recv_baseline;
+          const auto attempt_state = arbs::attempt::last().get();
+          const bool video_ping_received =
+            attempt_state.started && arbs::attempt::received(attempt_state, arbs::attempt::port_e::video, current_time);
+          if (arbs::attempt::audio_warning_due(current_time - start_time, video_ping_received, audio_datagrams)) {
+            BOOST_LOG(warning) << arbs::attempt::audio_warning_log(config::sunshine.port);
+            arbs::attempt::last().set_audio_missing_warning();
+            audio_warning_pending = false;
+          } else if (audio_datagrams != 0) {
+            audio_warning_pending = false;  // something reached the audio port: the timeout message below explains the rest
+          }
+          continue;
+        }
         break;
       }
 
@@ -3601,7 +3627,14 @@ namespace stream {
 
       // Update connection details.
       peer = recv_peer;
+      // ARBS-H 0.3.3 (H033 #3): this UDP port reached the server during the attempt.
+      arbs::attempt::last().mark(type == socket_e::video ? arbs::attempt::port_e::video : arbs::attempt::port_e::audio, std::chrono::steady_clock::now());
       return 0;
+    }
+
+    // ARBS-H 0.3.3 (H033 #3): datagrams that did not match the ping still reached the port.
+    if (recv_counter.load(std::memory_order_relaxed) != recv_baseline) {
+      arbs::attempt::last().mark(type == socket_e::video ? arbs::attempt::port_e::video : arbs::attempt::port_e::audio, std::chrono::steady_clock::now());
     }
 
     BOOST_LOG(error) << "Initial Ping Timeout"sv;
@@ -4474,16 +4507,9 @@ namespace stream {
       if (first_rtsp_session) {
         system_tray::update_tray_playing(proc::proc.get_last_run_app_name());
         update::on_stream_started();
-  #if defined(_WIN32)
-      // Notify only when neither virtual-gamepad backend is installed and usable.
-      try {
-        if (!platf::is_vigem_installed(nullptr) && !platf::is_virtual_gamepad_driver_available()) {
-          system_tray::update_tray_vigem_missing();
-        }
-      } catch (...) {
-        // best-effort: ignore any unexpected errors while checking
-      }
-  #endif
+        // ARBS-H 0.3.3 (H033 P2): no "ViGEm is not installed" notice at stream start any more (it ignored usbip_ds5,
+        // which never uses ViGEmBus). platform/windows/input.cpp shows a notice only when creating a controller
+        // really failed, worded for the backend that failed (arbs_gamepad_notice.h).
       }
 #endif
 

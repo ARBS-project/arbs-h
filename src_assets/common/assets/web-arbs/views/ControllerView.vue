@@ -11,6 +11,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 
+import CardSave from '@/components/CardSave.vue';
 import ReasonText from '@/components/ReasonText.vue';
 import SwapText from '@/components/SwapText.vue';
 import { clampGain, gamepadOptions, isHiddenGamepad, triggerOptions, type TriggerStatus } from '@/logic/config';
@@ -125,6 +126,7 @@ function setGain(event: Event): void {
             <small id="help-rumble" class="muted">{{ t('controller.rumble_help') }}</small>
           </span>
         </label>
+        <CardSave card="controller_basic" />
       </section>
 
       <section class="card" data-card="C">
@@ -211,6 +213,7 @@ function setGain(event: Event): void {
             </span>
           </label>
         </details>
+        <CardSave card="controller_dualsense" />
       </section>
     </div>
   </div>

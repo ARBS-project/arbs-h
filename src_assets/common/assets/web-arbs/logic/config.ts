@@ -241,3 +241,50 @@ export function saveStateAfter(result: PatchResult, savedKeys: SettingKey[]): Sa
   if (result.deferred) return 'deferred';
   return 'saved';
 }
+
+// ---------------------------------------------------------------------------------------------
+// 0.3.3 (H033 #6, EA-H033-R-01): one way to save = the "저장" button of each card. The save bar at the bottom of every
+// page (다시 불러오기 · 되돌리기 · 저장) is gone; search moved to the top of the page, "restart needed" is a notice at
+// the top, and leaving a page with unsaved changes asks first.
+// ---------------------------------------------------------------------------------------------
+export type SaveCardId = 'controller_basic' | 'controller_dualsense' | 'display_stream' | 'account_default_ui' | 'account_update' | 'stats_history';
+
+/** The settings each card saves. Every SETTING_KEYS entry is in exactly one card (scripts/config.test.ts). */
+export const CARD_KEYS: Record<SaveCardId, SettingKey[]> = {
+  controller_basic: ['controller', 'gamepad', 'forward_rumble'],
+  controller_dualsense: ['arbs_trigger_status', 'dualsense_haptics_gain', 'arbs_enet_precise_time'],
+  display_stream: ['virtual_display_mode', 'dd_resolution_option'],
+  account_default_ui: ['arbs_webui_default'],
+  account_update: ['arbs_webui_update_check'],
+  stats_history: ['session_history_enabled', 'session_history_ttl_days'],
+};
+
+/** Changed keys of one card. */
+export function cardChanges(original: ArbsSettings, draft: ArbsSettings, card: SaveCardId): SettingKey[] {
+  return changedKeys(original, draft).filter((key) => CARD_KEYS[card].includes(key));
+}
+
+/** Setting search at the top of the page (label key in the locale files, page). */
+export const SETTING_SEARCH: { key: SettingKey; label: string; to: string }[] = [
+  { key: 'controller', label: 'controller.input', to: '/controller' },
+  { key: 'forward_rumble', label: 'controller.rumble', to: '/controller' },
+  { key: 'gamepad', label: 'controller.gamepad', to: '/controller' },
+  { key: 'dualsense_haptics_gain', label: 'controller.gain', to: '/controller' },
+  { key: 'arbs_trigger_status', label: 'controller.trigger', to: '/controller' },
+  { key: 'arbs_enet_precise_time', label: 'controller.precise', to: '/controller' },
+  { key: 'virtual_display_mode', label: 'display.mode', to: '/display' },
+  { key: 'dd_resolution_option', label: 'display.resolution', to: '/display' },
+  { key: 'arbs_webui_default', label: 'account.default_ui', to: '/account' },
+  { key: 'arbs_webui_update_check', label: 'account.update_check', to: '/account' },
+  { key: 'session_history_enabled', label: 'stats.history_enabled', to: '/stats' },
+  { key: 'session_history_ttl_days', label: 'stats.history_ttl', to: '/stats' },
+];
+
+/**
+ * Leaving a page (another menu, another address): true = go. With unsaved changes the user is asked; "stay" keeps the
+ * page and the typed values, "leave" drops the unsaved values (so another page never shows them as pending).
+ */
+export function mayLeave(dirty: boolean, samePage: boolean, ask: () => boolean): boolean {
+  if (!dirty || samePage) return true;
+  return ask();
+}

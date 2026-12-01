@@ -7,6 +7,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import { apiGet } from '@/api/client';
+import CardSave from '@/components/CardSave.vue';
 import ReasonText from '@/components/ReasonText.vue';
 import SwapText from '@/components/SwapText.vue';
 import { clampDays, serverBool } from '@/logic/config';
@@ -394,6 +395,7 @@ onBeforeUnmount(() => {
             />
             <small id="help-history-ttl" class="muted">{{ t('stats.history_ttl_help') }}</small>
           </label>
+          <CardSave card="stats_history" />
         </details>
       </section>
     </div>

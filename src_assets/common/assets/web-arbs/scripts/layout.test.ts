@@ -70,13 +70,14 @@ test('3-1: one width breakpoint (860px); below it every card and the statistic n
 test('3-1: card sizes per page (the table in the report)', () => {
   const v = (f: string) => views.find(([n]) => n === f)![1];
   const cards = (f: string) => [...v(f).matchAll(/<section[^>]*class="(card[^"]*)"[^>]*data-card="(\w)"/g)].map((m) => m[1]);
-  assert.deepEqual(cards('StatusView.vue'), ['card', 'card', 'card card--wide card--error', 'card card--wide']);
+  // 0.3.3 (H033): "마지막 접속 시도" (wide, only with a warning) on the status page, "설정 백업" (wide) on the account page.
+  assert.deepEqual(cards('StatusView.vue'), ['card', 'card', 'card card--wide', 'card card--wide card--error', 'card card--wide']);
   assert.deepEqual(cards('ControllerView.vue'), ['card', 'card']);
   assert.deepEqual(cards('DisplayView.vue'), ['card card--muted', 'card', 'card', 'card card--wide']);
   assert.deepEqual(cards('DevicesView.vue'), ['card', 'card']);
   assert.deepEqual(cards('AppsView.vue'), ['card', 'card']);
   assert.deepEqual(cards('PairView.vue'), ['card']);
-  assert.deepEqual(cards('AccountView.vue'), ['card', 'card', 'card', 'card', 'card']);
+  assert.deepEqual(cards('AccountView.vue'), ['card', 'card', 'card', 'card card--wide', 'card', 'card']);
   assert.deepEqual(cards('StatsView.vue'), ['card card--wide', 'card card--wide', 'card card--wide']);
   assert.deepEqual(cards('TroubleshootView.vue'), ['card', 'card', 'card card--wide', 'card card--wide']);
   assert.match(v('PairView.vue'), /<div class="grid">\s*<section class="card"/, 'pairing card is a half inside the grid');
@@ -114,7 +115,8 @@ test('3-2: text that depends on a value keeps its place (SwapText / ReasonText c
   assert.match(v('AppsView.vue'), /reason-id="reason-app-save"[\s\S]*?:reason-choices="\['reason\.need_app_name'\]"/);
   assert.match(v('AccountView.vue'), /reason-id="reason-password" :reason="reason" :reason-choices="PASSWORD_REASONS" reason-ok="account\.password_ok"/);
   assert.match(v('PairView.vue'), /:reason-choices="PAIR_REASONS" reason-ok="pair\.approve_ok"/);
-  assert.match(read('components/SaveBar.vue'), /<ReasonText id="reason-save" class="savebar__reason" :reason="saveReason" :choices="\['reason\.no_changes'\]" ok="save\.discard_hint" \/>/);
+  // 0.3.3 (H033 #6): the per-card save keeps its reason line in place too
+  assert.match(read('components/CardSave.vue'), /:reason-choices="\['reason\.offline', 'reason\.no_changes'\]" reason-ok="save\.card_hint"/);
   // C8 step 2 answer box: all answers in one cell
   assert.match(v('RemoteAccessView.vue'), /class="banner banner--ok swap" :data-recommend="advice\.method"/);
   // C12 notices float (toast), not inserted at the top of the page

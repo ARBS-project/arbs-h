@@ -552,3 +552,22 @@ TEST(PairedStateRecovery, PrimaryWriterGuardIncludesApolloPermissionsAndCommands
   EXPECT_FALSE(statefile::policy::primary_write_allowed(partial, statefile::policy::load_result_e::loaded, backup, nvhttp::state_policy::valid_primary_tree));
   EXPECT_TRUE(statefile::policy::primary_write_allowed(partial, statefile::policy::load_result_e::missing, {}, nvhttp::state_policy::valid_primary_tree));
 }
+
+#include <src/crypto.h>
+
+// ARBS-H 0.3.3 (H033 #5, EA-H033-R-01): default permissions of the first device, every new device and a re-paired
+// device that had none left = everything except "run server commands" and "read the host clipboard".
+TEST(ArbsPairingDefaults, NewDevicesGetEverythingExceptServerCommandsAndClipboardRead) {
+  using crypto::PERM;
+  constexpr auto all = static_cast<std::uint32_t>(PERM::_all);
+  constexpr auto expected = all & ~(static_cast<std::uint32_t>(PERM::server_cmd) | static_cast<std::uint32_t>(PERM::clipboard_read));
+  EXPECT_EQ(static_cast<std::uint32_t>(PERM::_default), expected);
+  for (const auto granted : {PERM::input_controller, PERM::input_touch, PERM::input_pen, PERM::input_mouse, PERM::input_kbd,
+                             PERM::clipboard_set, PERM::file_upload, PERM::file_dwnload, PERM::list, PERM::view, PERM::launch}) {
+    EXPECT_FALSE(!(PERM::_default & granted)) << static_cast<std::uint32_t>(granted);
+  }
+  EXPECT_TRUE(!(PERM::_default & PERM::server_cmd));
+  EXPECT_TRUE(!(PERM::_default & PERM::clipboard_read));
+  // A re-paired device is restored to this value only when it had no permissions (nvhttp add_authorized_client).
+  EXPECT_FALSE(!(PERM::_default & PERM::_allow_view));
+}

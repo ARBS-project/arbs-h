@@ -1,10 +1,11 @@
-// ARBS-H UI1b: the settings edited in this UI. One explicit "save" (H-SET-208/209):
-// PATCH /api/config with the changed keys only.
+// ARBS-H UI1b: the settings edited in this UI. PATCH /api/config with the changed keys only.
+// 0.3.3 (H033 #6): saved card by card (components/CardSave.vue -> saveCard); no save bar.
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 
 import { apiGet, apiPatch } from '@/api/client';
 import {
+  CARD_KEYS,
   changedKeys,
   DEFAULTS,
   needsRestart,
@@ -13,6 +14,7 @@ import {
   saveStateAfter,
   type ArbsSettings,
   type PatchResult,
+  type SaveCardId,
   type SaveState,
   type SettingKey,
 } from '@/logic/config';
@@ -80,5 +82,10 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
-  return { raw, original, draft, loaded, loading, state, restartPending, error, changed, dirty, load, discard, set, save };
+  /** H033 #6: save one card's keys. The other cards' unsaved values stay as they are. */
+  function saveCard(card: SaveCardId): Promise<SaveState> {
+    return save(CARD_KEYS[card]);
+  }
+
+  return { raw, original, draft, loaded, loading, state, restartPending, error, changed, dirty, load, discard, set, save, saveCard };
 });

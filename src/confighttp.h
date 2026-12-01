@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -37,6 +38,8 @@ namespace confighttp {
   constexpr auto PORT_HTTPS = policy::https_port_offset;
   constexpr auto SESSION_EXPIRE_DURATION = 24h * 15;
   std::string get_web_ui_url(std::string_view path = {});
+  /// ARBS-H 0.3.3 (H033 #4): `arbs_path` when arbs_webui_default selects the ARBS WebUI (and it is installed), else `legacy_path`.
+  std::string web_ui_entry_path(std::string_view legacy_path, const std::optional<std::string> &arbs_path);
   void start();
 
   // Token scopes for API tokens used by clients.

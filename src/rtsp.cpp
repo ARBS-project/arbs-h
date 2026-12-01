@@ -52,6 +52,7 @@ extern "C" {
 #include "hardware_metrics_session.h"
 #include "rtsp.h"
 #include "rtsp_pending_policy.h"
+#include "arbs_connection_attempt.h"  // ARBS-H 0.3.3 H033 #3
 #include "arbs_listener_status.h"  // ARBS-H 0.3.0 S4
 #include "stream.h"
 #include "sync.h"
@@ -802,6 +803,7 @@ namespace rtsp_stream {
     }
 
     void handle_msg(std::shared_ptr<socket_t> socket, msg_t &&req) {
+      arbs::attempt::last().mark(arbs::attempt::port_e::rtsp, arbs::attempt::clock::now());  // H033 #3: RTSP reached the server
       auto session = socket->session;
       auto func = _map_cmd_cb.find(req->message.request.command);
       bool defer_socket_shutdown = false;

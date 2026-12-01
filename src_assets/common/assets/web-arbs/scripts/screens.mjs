@@ -10,7 +10,7 @@
 // the user's three places after the fix, card sizes and same-row heights on every page, the remote access notice and
 // step badges, the update check switch (GitHub requests counted: 0 when off). Layout stability: scripts/layout.mjs.
 // Usage: node scripts/screens.mjs --base http://127.0.0.1:5180 --out <dir>
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { chromium } from 'playwright';
@@ -152,7 +152,7 @@ try {
     ['T-troubleshoot', '/arbs/troubleshoot'],
     ['U-account', '/arbs/account'],
     [
-      'X-common-savebar',
+      'X-common-cardsave',
       '/arbs/controller',
       async (p) => {
         await p.locator('details[data-advanced]').evaluate((d) => (d.open = true));
@@ -301,7 +301,10 @@ try {
     check(`${theme}: vhf_xbox disables trigger status`, await page.isDisabled('[data-setting="arbs_trigger_status"]'));
     check(`${theme}: vhf_xbox reason text`, (await page.textContent('#reason-ds'))?.includes('DualSense로 연결될 때만 적용됩니다(usbip_ds5 권장)'));
     check(`${theme}: enabled shown with h2b note`, (await page.inputValue('[data-setting="arbs_trigger_status"]')) === 'enabled' && (await page.isVisible('[data-trigger-help] [data-swap="enabled"]')));
-    check(`${theme}: nothing changed by showing a hidden value`, await page.isDisabled('[data-save]'));
+    check(
+      `${theme}: nothing changed by showing a hidden value`,
+      (await page.isDisabled('[data-save="controller_basic"]')) && (await page.isDisabled('[data-save="controller_dualsense"]')),
+    );
 
     await mock({ config: { gamepad: 'vhf_ds5', arbs_trigger_status: 'h2b' } });
     await shot(page, `H-controller-hidden-vhf_ds5-${theme}`, '/arbs/controller');
@@ -435,7 +438,7 @@ try {
     await page.locator('details[data-advanced]').evaluate((d) => (d.open = true));
     await page.fill('[data-setting="session_history_ttl_days"]', '0');
     await page.dispatchEvent('[data-setting="session_history_ttl_days"]', 'change');
-    await page.click('[data-save]');
+    await page.click('[data-save="stats_history"]');
     await page.waitForTimeout(400);
     const state = await last();
     check('H022: PATCH 30 -> 0 writes session_history_ttl_days "0"', JSON.stringify(state.lastPatch) === JSON.stringify({ session_history_ttl_days: '0' }), JSON.stringify(state.lastPatch));
@@ -751,7 +754,7 @@ try {
     await page.waitForSelector('[data-remote-step="4"]');
     await page.waitForSelector('[data-wan-state="ok"]');
     check(`H031 ${theme} 4: router answer shown hidden (address and value)`, (await page.textContent('[data-wan-address] [data-address]')).trim() === MASK && (await page.textContent('[data-outside-value] [data-address]')).trim() === `${MASK}:45989`);
-    check(`H031 ${theme} 4: order = network, value, PIN, new pairing, result`, await page.evaluate(() => [...document.querySelectorAll('[data-s4]')].map((e) => e.dataset.s4).join(',') === 'network,value,pin,pairing,result'));
+    check(`H031 ${theme} 4: order = network, value, PIN, new pairing, result`, await page.evaluate(() => [...document.querySelectorAll('[data-s4]')].map((e) => e.dataset.s4).join(',') === 'network,value,ports,pin,pairing,result'));
     check(`H031 ${theme} 4: "주소가 바뀌면" and DDNS lines`, (await page.isVisible('[data-wan-changes]')) && (await page.isVisible('[data-ddns]')));
     await h031Shot(page, `H031-step4-forward-${theme}`);
     await page.click('[data-action="pairing-off"]');
@@ -1053,7 +1056,8 @@ try {
     }
     await ctx.close();
 
-    // Drawer open while a setting is not saved yet (the save bar shows "저장 안 한 설정").
+    // Drawer open while a setting is not saved yet. 0.3.3 (H033 #6): no fixed save bar any more; the card's "저장" stays
+    // enabled and nothing covers the menu.
     await mock({ reset: true });
     ctx = await context(browser, theme, { width: 390, height: 844 });
     page = await ctx.newPage();
@@ -1065,33 +1069,25 @@ try {
     await page.click('.topbar__menu');
     await page.waitForTimeout(200);
     await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({ path: join(out, `NET2-drawer-savebar-390-${theme}.png`), fullPage: false });
-    results.shots.push({ name: `NET2-drawer-savebar-390-${theme}`, path: '/arbs/controller', file: `NET2-drawer-savebar-390-${theme}.png` });
+    await page.screenshot({ path: join(out, `NET2-drawer-cardsave-390-${theme}.png`), fullPage: false });
+    results.shots.push({ name: `NET2-drawer-cardsave-390-${theme}`, path: '/arbs/controller', file: `NET2-drawer-cardsave-390-${theme}.png` });
     const m = await page.evaluate(async () => {
-      const bar = document.querySelector('.savebar').getBoundingClientRect();
       const links = [...document.querySelectorAll('#arbs-nav a.nav__link')];
-      const coveredAtTop = links.filter((a) => {
-        const r = a.getBoundingClientRect();
-        return r.bottom > bar.top && r.top < window.innerHeight;
-      }).length;
-      // Keyboard: Tab to the last menu item scrolls it into view; it must not end up under the fixed save bar.
       const lastLink = links[links.length - 1];
       lastLink.focus();
       await new Promise((r) => setTimeout(r, 100));
       const r = lastLink.getBoundingClientRect();
       const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       return {
-        saveBarHeight: Math.round(bar.height),
+        saveBar: Boolean(document.querySelector('.savebar')),
         shellPadding: getComputedStyle(document.querySelector('.shell')).paddingBottom,
-        coveredAtTop,
         lastFocusedVisible: Boolean(hit && lastLink.contains(hit)),
         lastBottom: Math.round(r.bottom),
-        barTop: Math.round(document.querySelector('.savebar').getBoundingClientRect().top),
       };
     });
     results.net2.drawer[theme] = m;
-    check(`NET2 ${theme} 390px drawer: focused last menu item is not under the save bar`, m.lastFocusedVisible, JSON.stringify(m));
-    check(`NET2 ${theme} 390px drawer: unsaved state still shown`, (await page.textContent('.savebar__state')).includes('저장 안 한 설정'));
+    check(`NET2 ${theme} 390px drawer: focused last menu item is visible (no save bar)`, m.lastFocusedVisible && !m.saveBar, JSON.stringify(m));
+    check(`NET2 ${theme} 390px drawer: the card's save stays available`, !(await page.isDisabled('[data-save="controller_dualsense"]')));
     await ctx.close();
   }
 
@@ -1148,7 +1144,7 @@ try {
   await page.goto(`${base}/arbs/controller`);
   await page.waitForSelector('.page');
   await page.waitForTimeout(300);
-  check('R11 save disabled with no change', await page.isDisabled('[data-save]'));
+  check('R11 save disabled with no change', (await page.isDisabled('[data-save="controller_basic"]')) && (await page.isDisabled('[data-save="controller_dualsense"]')));
   check('default trigger status h2b', (await page.inputValue('[data-setting="arbs_trigger_status"]')) === 'h2b');
   await page.locator('details[data-advanced]').evaluate((d) => (d.open = true));
   check('default precise clock on', await page.isChecked('[data-setting="arbs_enet_precise_time"]'));
@@ -1157,8 +1153,10 @@ try {
   check('advanced off switch selects disabled', (await page.inputValue('[data-setting="arbs_trigger_status"]')) === 'disabled');
   await page.uncheck('[data-setting="arbs_enet_precise_time"]');
   check('restart hint after changing trigger status', await page.isVisible('[data-restart-hint]'));
-  await page.click('[data-save]');
+  check('H033 #6: only the DualSense card can save', (await page.isDisabled('[data-save="controller_basic"]')) && !(await page.isDisabled('[data-save="controller_dualsense"]')));
+  await page.click('[data-save="controller_dualsense"]');
   await page.waitForSelector('[data-restart]');
+  check('H033 #6: restart needed is a notice at the top of the page', await page.isVisible('[data-page-top] [data-restart-notice]'));
   let state = await last();
   check(
     'PATCH body = changed ARBS keys only',
@@ -1171,7 +1169,7 @@ try {
   await page.goto(`${base}/arbs/account`);
   await page.waitForSelector('.page');
   await page.check('input[name="arbs-webui-default"][value="classic"]');
-  await page.click('[data-save]');
+  await page.click('[data-save="account_default_ui"]');
   await page.waitForTimeout(400);
   state = await last();
   check('PATCH arbs_webui_default=classic', JSON.stringify(state.lastPatch) === JSON.stringify({ arbs_webui_default: 'classic' }), JSON.stringify(state.lastPatch));
@@ -1424,10 +1422,125 @@ try {
       await page.locator('[data-update-card]').screenshot({ path: join(out, 'H032-account-update-switch-light.png') });
       results.shots.push({ name: 'H032-account-update-switch-light', path: '/arbs/account', file: 'H032-account-update-switch-light.png' });
       await page.click('[data-setting="arbs_webui_update_check"]');
-      await page.click('[data-save]');
+      await page.click('[data-save="account_update"]');
       await page.waitForTimeout(400);
       check('H032 account: turning it on saves arbs_webui_update_check = enabled', (await last()).config.arbs_webui_update_check === 'enabled');
     }
+    await ctx.close();
+  }
+
+  // H033 (0.3.3): last connection attempt (#2 audio port, #3 ports received, P1 plan A size) and settings backup (#7).
+  {
+    results.h033 = {};
+    const ports = [
+      ['https', 'TCP', 45984, true],
+      ['http', 'TCP', 45989, true],
+      ['rtsp', 'TCP', 46010, true],
+      ['video', 'UDP', 45998, true],
+      ['control', 'UDP', 45999, true],
+      ['audio', 'UDP', 46000, false],
+    ].map(([role, proto, port, received]) => ({ role, proto, port, received }));
+    const lastAttempt = {
+      started: true,
+      age_s: 75,
+      source: 'outside',
+      ports,
+      audio_missing_warning: true,
+      audio_port: 46000,
+      display: { requested: { width: 1920, height: 1080, fps: 60 }, capture: { width: 1280, height: 720 }, virtual_display: 'skipped', differs: true },
+    };
+    // Update check off so the status page itself makes no GitHub request (that request is H032's, tested above).
+    await mock({ reset: true, config: { port: '45989', gamepad: 'usbip_ds5', arbs_webui_update_check: 'disabled' }, net: { lastAttempt } });
+    const ctx = await context(browser, 'light');
+    const page = await ctx.newPage();
+    const outside = [];
+    page.on('request', (r) => {
+      if (!r.url().startsWith(base) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) outside.push(r.url());
+    });
+    await shot(page, 'H033-status-last-attempt-light', '/arbs/', (p) => p.waitForSelector('[data-last-attempt]'));
+    await page.locator('[data-last-attempt]').screenshot({ path: join(out, 'H033-status-last-attempt-card-light.png') });
+    results.shots.push({ name: 'H033-status-last-attempt-card-light', path: '/arbs/', file: 'H033-status-last-attempt-card-light.png' });
+    const audioText = (await page.textContent('[data-attempt-audio]')).trim();
+    check('H033 #2 status: "UDP 46000(오디오)이 들어오지 않습니다 — 공유기 규칙을 확인하세요."', audioText === 'UDP 46000(오디오)이 들어오지 않습니다 — 공유기 규칙을 확인하세요.', audioText);
+    const displayText = (await page.textContent('[data-attempt-display]')).trim();
+    check('H033 P1 A status: requested 1920×1080 · 60 fps, sent 1280×720, virtual display skipped', displayText.includes('1920×1080 · 60 fps') && displayText.includes('1280×720') && displayText.includes('가상 디스플레이를 준비하지 못해'), displayText);
+
+    await shot(page, 'H033-remote-step4-ports-light', '/arbs/remote?step=4', (p) => p.waitForSelector('[data-attempt-ports]'));
+    await page.locator('[data-s4="ports"]').screenshot({ path: join(out, 'H033-remote-step4-ports-card-light.png') });
+    results.shots.push({ name: 'H033-remote-step4-ports-card-light', path: '/arbs/remote?step=4', file: 'H033-remote-step4-ports-card-light.png' });
+    const rows = await page.$$eval('[data-attempt-port]', (trs) => trs.map((tr) => `${tr.dataset.attemptPort}:${tr.dataset.received}:${tr.textContent.replace(/\s+/g, ' ').trim()}`));
+    results.h033.ports = rows;
+    check('H033 #3 wizard: six ports, UDP 46000 = 안 받음, the other five = 받음', rows.length === 6 && rows.filter((r) => r.includes(':no:')).length === 1 && rows.find((r) => r.startsWith('audio:no:'))?.includes('UDP 46000') && rows.find((r) => r.startsWith('audio:no:'))?.includes('안 받음'), JSON.stringify(rows));
+
+    await mock({ net: { lastAttempt: null } });
+    await shot(page, 'H033-remote-step4-no-attempt-light', '/arbs/remote?step=4', (p) => p.waitForSelector('[data-attempt-none]'));
+    check('H033 #3 wizard: no record yet -> "아직 접속 시도 기록이 없습니다"', (await page.textContent('[data-attempt-none]')).includes('아직 접속 시도 기록이 없습니다'));
+    await page.goto(`${base}/arbs/`);
+    await page.waitForSelector('.page');
+    await page.waitForTimeout(400);
+    check('H033 status: no warning card without a record', !(await page.isVisible('[data-last-attempt]')));
+
+    // #7 settings backup: export (apps off by default) then import a file: preview first, apply only after "적용".
+    await page.goto(`${base}/arbs/account`);
+    await page.waitForSelector('[data-backup-card]');
+    check('H033 #7 "앱 목록 포함" is off by default', !(await page.isChecked('[data-backup-apps]')));
+    const [download] = await Promise.all([page.waitForEvent('download'), page.click('[data-action="backup-export"]')]);
+    const exported = JSON.parse(readFileSync(await download.path(), 'utf8'));
+    results.h033.exported = { name: download.suggestedFilename(), keys: Object.keys(exported.settings), apps: 'apps' in exported };
+    const exportedText = JSON.stringify(exported);
+    check(
+      'H033 #7 export: format + version, allowed keys only, no apps, no port / address / credentials',
+      exported.format === 'arbs-h-settings-backup' && exported.version === 1 && !('apps' in exported) && !('port' in exported.settings) && !/credentials|origin_web_ui_allowed|\d+\.\d+\.\d+\.\d+/.test(exportedText),
+      exportedText,
+    );
+    await page.check('[data-backup-apps]');
+    const [download2] = await Promise.all([page.waitForEvent('download'), page.click('[data-action="backup-export"]')]);
+    const exported2 = JSON.parse(readFileSync(await download2.path(), 'utf8'));
+    check('H033 #7 export with "앱 목록 포함": apps in the file', Array.isArray(exported2.apps) && exported2.apps.length > 0);
+    const backupFile = {
+      format: 'arbs-h-settings-backup',
+      version: 1,
+      product: 'ARBS-H',
+      product_version: '0.3.3',
+      created: '2026-12-01T00:00:00.000Z',
+      settings: { gamepad: 'auto', port: '50000', credentials_file: 'x' },
+      apps: [{ name: 'Backup Game', uuid: 'bbbb0000-0000-4000-8000-000000000009', cmd: 'C:\\Games\\game.exe  --fast "x y"', 'prep-cmd': [{ do: 'net stop x', undo: 'net start x' }] }],
+    };
+    const patchesBefore = (await last()).lastPatch;
+    await page.setInputFiles('[data-backup-file]', { name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backupFile)) });
+    await page.waitForSelector('[data-backup-preview]');
+    await page.waitForTimeout(200);
+    await page.locator('[data-backup-card]').screenshot({ path: join(out, 'H033-account-backup-preview-light.png') });
+    results.shots.push({ name: 'H033-account-backup-preview-light', path: '/arbs/account', file: 'H033-account-backup-preview-light.png' });
+    const previewKeys = await page.$$eval('[data-backup-key]', (trs) => trs.map((tr) => tr.dataset.backupKey));
+    const cmds = await page.$$eval('[data-backup-cmd]', (cs) => cs.map((c) => c.textContent));
+    check('H033 #7 preview: only gamepad changes (port / credentials not imported)', JSON.stringify(previewKeys) === '["gamepad"]' && (await page.textContent('[data-backup-ignored]')).includes('port'), JSON.stringify(previewKeys));
+    check('H033 #7 preview: app command lines word for word', cmds[0] === 'C:\\Games\\game.exe  --fast "x y"' && cmds.includes('net stop x') && cmds.includes('net start x'), JSON.stringify(cmds));
+    check('H033 #7 nothing applied before "적용"', JSON.stringify((await last()).lastPatch) === JSON.stringify(patchesBefore));
+    await page.click('[data-action="backup-apply"]');
+    await page.waitForTimeout(500);
+    const after = await last();
+    check('H033 #7 "적용" = PATCH of the allowed changed key only', JSON.stringify(after.lastPatch) === JSON.stringify({ gamepad: 'auto' }), JSON.stringify(after.lastPatch));
+    check('H033 no request outside the ARBS-H address on these pages', outside.length === 0, outside.join(','));
+    results.h033.outside = outside.length;
+
+    // #6 leaving a page with an unsaved setting asks first; "stay" keeps the value.
+    await page.goto(`${base}/arbs/controller`);
+    await page.waitForSelector('[data-card-save="controller_basic"]');
+    await page.waitForTimeout(300);
+    await page.uncheck('[data-setting="forward_rumble"]');
+    let asked = '';
+    page.once('dialog', (d) => {
+      asked = d.message();
+      void d.dismiss();
+    });
+    await page.click('#arbs-nav a[href="/arbs/display"]');
+    await page.waitForTimeout(300);
+    check('H033 #6 leaving with an unsaved setting asks; "cancel" stays on the page', asked.includes('저장하지 않은 설정') && page.url().endsWith('/arbs/controller') && !(await page.isChecked('[data-setting="forward_rumble"]')), `${asked} ${page.url()}`);
+    page.once('dialog', (d) => void d.accept());
+    await page.click('#arbs-nav a[href="/arbs/display"]');
+    await page.waitForTimeout(300);
+    check('H033 #6 "OK" leaves the page', page.url().endsWith('/arbs/display'), page.url());
     await ctx.close();
   }
 

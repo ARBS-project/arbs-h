@@ -83,6 +83,22 @@ namespace arbs::webui_route {
     return ui_query && normalized(*ui_query) == "classic";
   }
 
+  /**
+   * @brief ARBS-H 0.3.3 (H033 #4): page a host-side entry point opens (tray "Open", new-device pairing notice,
+   *        gamepad notice, shortcut launch).
+   * @param legacy_path Page in the classic / v2 interface (empty = the root, which follows the setting by itself).
+   * @param arbs_path Matching ARBS WebUI page, std::nullopt when the entry point has none.
+   * @param setting Raw `arbs_webui_default` value, std::nullopt when the config has no line.
+   * @param arbs_shell_exists `arbs/index.html` is installed.
+   * @return `arbs_path` when the setting selects the ARBS WebUI (same parsing as `/`) and the shell exists, else `legacy_path`.
+   */
+  inline std::string entry_path(std::string_view legacy_path, const std::optional<std::string_view> &arbs_path, const std::optional<std::string_view> &setting, bool arbs_shell_exists) {
+    if (arbs_path && !arbs_path->empty() && setting_from(setting) == default_ui_e::arbs && arbs_shell_exists) {
+      return std::string {*arbs_path};
+    }
+    return std::string {legacy_path};
+  }
+
   enum class action_e {
     not_found,  ///< 404
     serve,  ///< serve `target` (path relative to WEB_DIR)

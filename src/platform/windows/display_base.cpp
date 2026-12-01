@@ -40,6 +40,7 @@ typedef enum _D3DKMT_GPU_PREFERENCE_QUERY_STATE : DWORD {
 #include "src/platform/windows/ipc/display_settings_client.h"
 #include "game_activity.h"
 #include "misc.h"
+#include "src/arbs_connection_attempt.h"  // ARBS-H 0.3.3 H033 P1 plan A
 #include "src/config.h"
 #include "src/display_device.h"
 #include "src/logging.h"
@@ -1067,6 +1068,11 @@ namespace platf::dxgi {
       << "Capture size       : "sv << width << 'x' << height << std::endl
       << "Offset             : "sv << offset_x << 'x' << offset_y << std::endl
       << "Virtual Desktop    : "sv << env_width << 'x' << env_height;
+
+    // ARBS-H 0.3.3 (H033 P1 plan A): one line when the stream does not get the size the client asked for.
+    if (const auto attempt_state = arbs::attempt::last().set_capture(width, height); attempt_state.started && arbs::attempt::display_differs(attempt_state)) {
+      BOOST_LOG(warning) << arbs::attempt::display_log(attempt_state);
+    }
 
     // Bump up thread priority
     {

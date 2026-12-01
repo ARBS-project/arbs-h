@@ -187,3 +187,25 @@ TEST(ArbsWebUiRoute, SettingParserNamesTheKey) {
   EXPECT_EQ(wr::setting_from(std::string_view {"v2"}), wr::default_ui_e::v2);
   EXPECT_EQ(wr::setting_from(std::string_view {"arbs"}), wr::default_ui_e::arbs);
 }
+
+// ARBS-H 0.3.3 (H033 #4, EA-H033-R-01): host-side entry points (tray "Open", new-device pairing notice, gamepad
+// notice, shortcut launch) open the ARBS WebUI page when arbs_webui_default selects the ARBS WebUI.
+TEST(ArbsWebUiRoute, EntryPointsFollowTheDefaultInterface) {
+  const std::optional<std::string_view> pair_page {"/arbs/devices/pair"};
+  // Missing line, empty, "arbs", unknown -> ARBS WebUI page (same parsing as "/").
+  EXPECT_EQ(wr::entry_path("/clients", pair_page, std::nullopt, true), "/arbs/devices/pair");
+  EXPECT_EQ(wr::entry_path("/clients", pair_page, std::string_view {""}, true), "/arbs/devices/pair");
+  EXPECT_EQ(wr::entry_path("/clients", pair_page, std::string_view {" ARBS "}, true), "/arbs/devices/pair");
+  EXPECT_EQ(wr::entry_path("/clients", pair_page, std::string_view {"other"}, true), "/arbs/devices/pair");
+  // classic / v2 keep the old page.
+  EXPECT_EQ(wr::entry_path("/clients", pair_page, std::string_view {"classic"}, true), "/clients");
+  EXPECT_EQ(wr::entry_path("/clients", pair_page, std::string_view {"v2"}, true), "/clients");
+  // ARBS WebUI not installed -> old page (a partial install must not open a 404).
+  EXPECT_EQ(wr::entry_path("/clients", pair_page, std::nullopt, false), "/clients");
+  // No ARBS page for this entry point -> old page.
+  EXPECT_EQ(wr::entry_path("/", std::nullopt, std::nullopt, true), "/");
+  EXPECT_EQ(wr::entry_path("", std::string_view {""}, std::nullopt, true), "");
+  // Tray "Open" and the shortcut launch: root page, ARBS WebUI root when selected.
+  EXPECT_EQ(wr::entry_path("", std::string_view {"/arbs/"}, std::nullopt, true), "/arbs/");
+  EXPECT_EQ(wr::entry_path("", std::string_view {"/arbs/"}, std::string_view {"classic"}, true), "");
+}

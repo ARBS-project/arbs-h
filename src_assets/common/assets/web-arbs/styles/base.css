@@ -71,7 +71,7 @@ code {
 /* shell */
 .shell {
   min-height: 100vh;
-  padding-bottom: 7.5rem;
+  padding-bottom: 2rem;
 }
 .topbar {
   position: sticky;
@@ -596,28 +596,23 @@ input[type='range'] {
   outline: 2px solid var(--arbs-primary);
 }
 
-/* save bar */
-.savebar {
-  position: fixed;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 25;
-  display: grid;
-  grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.25rem 1rem;
-  padding: 0.6rem 1rem;
-  border-top: 1px solid var(--arbs-border);
-  background: var(--arbs-surface);
+/* 0.3.3 (H033 #6): top of the page = setting search + "restart needed" notice (the bottom save bar is gone) */
+.shell__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.6rem 1rem;
+  margin-bottom: 1rem;
 }
-.savebar__search {
+.setting-search {
   position: relative;
+  width: min(20rem, 100%);
 }
-.savebar__results {
+.setting-search__results {
   position: absolute;
-  bottom: 2.6rem;
+  top: 2.6rem;
   left: 0;
+  z-index: 20;
   min-width: 100%;
   margin: 0;
   padding: 0.4rem 0.6rem;
@@ -627,24 +622,22 @@ input[type='range'] {
   box-shadow: var(--arbs-shadow);
   list-style: none;
 }
-.savebar__state {
-  margin: 0;
-  font-weight: 700;
-}
-.savebar__hint {
-  margin: 0;
-  font-size: 0.85rem;
-}
-.savebar__actions {
+.restart-notice {
   display: flex;
+  flex: 1 1 18rem;
   flex-wrap: wrap;
-  gap: 0.4rem;
-  justify-content: flex-end;
-}
-.savebar__reason {
-  grid-column: 1 / -1;
+  align-items: center;
+  gap: 0.5rem 1rem;
   margin: 0;
-  text-align: right;
+}
+.restart-notice p {
+  margin: 0;
+}
+
+/* 0.3.3 (H033 #7): app command lines in the backup preview, word for word */
+.backup__cmd {
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 /* overlays */
@@ -994,7 +987,7 @@ input[type='range'] {
 .toast {
   position: fixed;
   right: 1rem;
-  bottom: 5.5rem;
+  bottom: 1.5rem;
   z-index: 40;
   max-width: min(28rem, calc(100% - 2rem));
   margin: 0;
@@ -1070,25 +1063,12 @@ input[type='range'] {
     grid-template-columns: minmax(0, 1fr);
   }
   .toast {
-    bottom: 11rem;
+    bottom: 1rem;
   }
   .shell__main {
     padding: 0.9rem;
   }
-  .savebar {
-    grid-template-columns: 1fr;
-    padding: 0.5rem 0.75rem;
-  }
-  .savebar__hint {
-    display: none;
-  }
-  .savebar__actions {
-    justify-content: flex-start;
-  }
-  .savebar__reason {
-    text-align: left;
-  }
   .shell {
-    padding-bottom: 12rem;
+    padding-bottom: 2rem;
   }
 }

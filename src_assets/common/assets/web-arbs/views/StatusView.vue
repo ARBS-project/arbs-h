@@ -5,12 +5,16 @@
 // the browser update check follows the server setting arbs_webui_update_check (off = no GitHub request at all until
 // "지금 확인" is pressed, then exactly one). H032 follow-up (O2): if /api/config cannot be read, the page treats it as off
 // (no GitHub request on open, "지금 확인" still asks once). O3: " · " between the device name and the resolution.
+// 0.3.3 (H033): the "설정을 읽지 못함" case has its own words (H032 remaining note V2-O1: the off help said "turn it back
+// on in Account" although the settings could not be read). "마지막 접속 시도" card when the server saw the audio port
+// missing (#2: UDP base+11, real port) or a stream size other than the request (P1 plan A). Local API only.
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import { apiDelete, apiGet, apiPost } from '@/api/client';
 import ActionRow from '@/components/ActionRow.vue';
 import SwapText from '@/components/SwapText.vue';
+import { ageParts, attemptWarnings, modeText, readAttempt, type LastAttempt } from '@/logic/attempt';
 import { fatalLines } from '@/logic/logs';
 import { sessionLineDetail } from '@/logic/stats';
 import { runningReason } from '@/logic/rules';
@@ -56,6 +60,11 @@ const update = ref<ChangelogEntry | null>(null);
 const updateState = ref<'idle' | 'off' | 'checking' | 'none' | 'found' | 'failed'>('idle');
 const dismissed = ref(false);
 const stopping = ref('');
+/** H033: the update setting could not be read (shown as off, with its own words). */
+const updateUnread = ref(false);
+const attempt = ref<LastAttempt | null>(null);
+const attemptNotes = computed(() => attemptWarnings(attempt.value));
+const attemptAge = computed(() => ageParts(attempt.value?.ageS ?? 0));
 
 const metadata = computed(() => host.metadata);
 const version = computed(() => (typeof metadata.value?.version === 'string' ? metadata.value.version : ''));
@@ -104,6 +113,11 @@ async function loadExtras(): Promise<void> {
     load.value = Math.max(stats?.cpu_percent ?? 0, stats?.gpu_percent ?? 0);
   } catch {
     load.value = null;
+  }
+  try {
+    attempt.value = readAttempt(await apiGet<unknown>('/api/network/diagnostics', { signal: AbortSignal.timeout(8000) }));
+  } catch {
+    attempt.value = null;
   }
   try {
     const text = await apiGet<string>('/api/logs?tail=2000');
@@ -176,7 +190,10 @@ async function stopWebrtc(id: string): Promise<void> {
  * O2: a failed /api/config read counts as off (utils/updates.ts autoUpdateCheck).
  */
 async function autoCheck(): Promise<void> {
-  if ((await autoUpdateCheck(settings, checkUpdates)) === 'off') updateState.value = 'off';
+  if ((await autoUpdateCheck(settings, checkUpdates)) === 'off') {
+    updateUnread.value = !settings.loaded;
+    updateState.value = 'off';
+  }
 }
 
 onMounted(() => {
@@ -231,7 +248,9 @@ onMounted(() => {
           <p v-if="updateState === 'checking'" class="muted">{{ t('status.update_checking') }}</p>
           <p v-else-if="updateState === 'none'" class="muted">{{ t('status.update_none') }}</p>
           <p v-else-if="updateState === 'failed'" class="error">{{ t('status.update_failed') }}</p>
-          <p v-else-if="updateState === 'off'" class="muted" data-update-off>{{ t('status.update_off') }}</p>
+          <p v-else-if="updateState === 'off'" class="muted" data-update-off :data-update-unread="updateUnread ? '' : undefined">
+            {{ t(updateUnread ? 'status.update_unread' : 'status.update_off') }}
+          </p>
           <div v-if="update && !dismissed" class="banner banner--accent" data-feature="H-HOME-09">
             <p>
               <strong>{{ t('status.update_found', { version: update.tag }) }}</strong>
@@ -246,7 +265,7 @@ onMounted(() => {
           </div>
         </div>
         <div class="card__foot">
-          <ActionRow :help="updateState === 'off' ? t('status.update_off_help') : undefined">
+          <ActionRow :help="updateState === 'off' ? t(updateUnread ? 'status.update_unread_help' : 'status.update_off_help') : undefined">
             <button
               class="button button--ghost"
               type="button"
@@ -285,6 +304,19 @@ onMounted(() => {
             <a :href="update?.url || RELEASES_PAGE" target="_blank" rel="noopener noreferrer">{{ t('status.release_notes') }}</a>
           </details>
         </div>
+      </section>
+
+      <section v-if="attempt && attemptNotes.length" class="card card--wide" data-card="S" data-last-attempt>
+        <h2 class="card__title">{{ t('attempt.title') }}</h2>
+        <p class="muted">{{ t(`attempt.age_${attemptAge.unit}`, { n: attemptAge.n }) }} · {{ t(`attempt.source_${attempt.source}`) }}</p>
+        <p v-if="attemptNotes.includes('audio')" class="banner banner--warn" role="status" data-attempt-audio>
+          {{ t('attempt.audio_missing', { port: attempt.audioPort }) }}
+        </p>
+        <div v-if="attemptNotes.includes('display')" class="banner banner--warn" role="status" data-attempt-display>
+          <p>{{ t('attempt.display_differs', { requested: modeText(attempt.requested) || t('common.unknown'), capture: modeText(attempt.capture) || t('common.unknown') }) }}</p>
+          <p v-if="attempt.virtualDisplay === 'skipped'" class="muted">{{ t('attempt.display_skipped') }}</p>
+        </div>
+        <RouterLink class="button button--ghost" to="/remote">{{ t('attempt.open_remote') }}</RouterLink>
       </section>
 
       <section v-if="fatal.length" class="card card--wide card--error" data-card="S" data-feature="H-HOME-11">

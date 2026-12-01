@@ -9,12 +9,15 @@
 // 0.3.2 (H032, docs/analysis/H032.md §1-2, §2): "보기" is a toggle (보기 / 가리기, hidden again on every step move), a
 // "this is not automatic" notice on the first step, and a badge on every step title: 직접 하기 / ARBS-H가 확인 /
 // ARBS-H가 자동 요청 (UPnP only).
+// 0.3.3 (H033 #3, EA-H033-R-01): step 4 shows, for the last connection attempt, which of the forwarded ports the server
+// received (받음 / 안 받음), read from the local GET /api/network/diagnostics (no request outside ARBS-H).
 import { computed, onMounted, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 
 import { apiGet, apiPatch } from '@/api/client';
 import RevealToggle from '@/components/RevealToggle.vue';
+import { ageParts, readAttempt, type LastAttempt } from '@/logic/attempt';
 import ReasonText from '@/components/ReasonText.vue';
 import RemoteDiagram from '@/components/RemoteDiagram.vue';
 import StepBadges from '@/components/StepBadges.vue';
@@ -161,6 +164,10 @@ function valueText(key: WizardKey, value: string): string {
 
 const forMoonlight = (plain: string): string => moonlightAddress(plain, base.value);
 
+/** H033 #3: last connection attempt as the server saw it (null = none yet, or an older server). */
+const attempt = ref<LastAttempt | null>(null);
+const attemptAge = computed(() => ageParts(attempt.value?.ageS ?? 0));
+
 async function load(): Promise<void> {
   loading.value = true;
   try {
@@ -169,9 +176,12 @@ async function load(): Promise<void> {
     config.value = {};
   }
   try {
-    diag.value = readDiagnostics(await apiGet<unknown>('/api/network/diagnostics', { signal: AbortSignal.timeout(8000) }), config.value);
+    const raw = await apiGet<unknown>('/api/network/diagnostics', { signal: AbortSignal.timeout(8000) });
+    diag.value = readDiagnostics(raw, config.value);
+    attempt.value = readAttempt(raw);
   } catch {
     diag.value = diagnosticsFromConfig(config.value);
+    attempt.value = null;
   } finally {
     loading.value = false;
   }
@@ -727,6 +737,43 @@ onMounted(async () => {
             <p class="muted" data-ddns>{{ t('remote.s4_ddns') }}</p>
           </template>
           <p class="muted">{{ t('remote.share_warning') }}</p>
+        </li>
+        <li data-s4="ports">
+          <strong>{{ t('attempt.ports_title') }}</strong>
+          <p class="muted">{{ t('attempt.ports_lead') }}</p>
+          <template v-if="attempt">
+            <p class="muted" data-attempt-age>
+              {{ attempt.started ? t(`attempt.age_${attemptAge.unit}`, { n: attemptAge.n }) : t('attempt.not_started') }}
+              <template v-if="attempt.started"> · {{ t(`attempt.source_${attempt.source}`) }}</template>
+            </p>
+            <div class="table-wrap">
+              <table class="table" data-attempt-ports>
+                <thead>
+                  <tr>
+                    <th scope="col">{{ t('attempt.col_port') }}</th>
+                    <th scope="col">{{ t('attempt.col_role') }}</th>
+                    <th scope="col">{{ t('attempt.col_received') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="p in attempt.ports" :key="p.role" :data-attempt-port="p.role" :data-received="p.received ? 'yes' : 'no'">
+                    <td class="num">{{ p.proto }} {{ p.port }}</td>
+                    <td>{{ t(`attempt.role_${p.role}`) }}</td>
+                    <td>
+                      <span class="grade" :data-grade="p.received ? 'good' : 'bad'">{{ t(p.received ? 'attempt.received' : 'attempt.not_received') }}</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p v-if="attempt.audioWarning" class="banner banner--warn" role="status" data-attempt-audio>
+              {{ t('attempt.audio_missing', { port: attempt.audioPort }) }}
+            </p>
+          </template>
+          <p v-else class="muted" data-attempt-none>{{ t('attempt.none') }}</p>
+          <div class="row">
+            <button class="button button--ghost" type="button" :disabled="loading" data-attempt-reload @click="load()">{{ t('attempt.reload') }}</button>
+          </div>
         </li>
         <li data-s4="pin">
           <strong>{{ t('remote.s4_pin_title') }}</strong>

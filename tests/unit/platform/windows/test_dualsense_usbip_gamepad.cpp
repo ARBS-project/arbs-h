@@ -1111,3 +1111,161 @@ TEST_F(DualSenseUsbipGamepadTests, ArbsTriggerStatusUnknownSettingValuesMeanDisa
     backend.free(2, false);
   }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// ARBS-H 0.3.3 (H033, docs/REGRESSION_WATCH.md RG-01 "APEX residual vibration", host part of section 4-1).
+// What the host forwards to the client for the motors: the last value after an end, a stop, an error or silence
+// must be 0 or nothing new. Run alone with `ctest -R rg01` (test_component_arbs_rg01_host = this binary filtered to
+// Rg01*). These tests record the current host behaviour; they change no product code.
+// ---------------------------------------------------------------------------------------------------------------
+namespace {
+  class Rg01HostTests: public DualSenseUsbipGamepadTests {};
+
+  std::vector<platf::gamepad_feedback_msg_t> rumbles(const std::vector<platf::gamepad_feedback_msg_t> &messages) {
+    std::vector<platf::gamepad_feedback_msg_t> result;
+    for (const auto &message : messages) {
+      if (message.type == platf::gamepad_feedback_e::rumble) {
+        result.push_back(message);
+      }
+    }
+    return result;
+  }
+}  // namespace
+
+// T1/T7 end = 0: the game ends its effect with a flagged zero report -> the client gets 0.
+TEST_F(Rg01HostTests, T7_GameStopReachesTheClientAsZero) {
+  platf::usbip_gamepad_t backend;
+  auto feedback = queue();
+  ASSERT_EQ(backend.alloc({0, 2}, arrival(), feedback), 0);
+  auto endpoint = fake_transport::current[0];
+  endpoint->hid(rumble_report(100, 80));
+  auto sent = rumbles(drain(feedback));
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent.back().data.rumble.lowfreq, 100 << 8);
+  endpoint->hid(rumble_report(0, 0));
+  sent = rumbles(drain(feedback));
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent.back().data.rumble.lowfreq, 0);
+  EXPECT_EQ(sent.back().data.rumble.highfreq, 0);
+  backend.free(0);
+}
+
+// T7: SDL stops emulated rumble with an unflagged all-zero report (Vibepollo 2.18.9 fix, EA-APR-05) -> 0.
+TEST_F(Rg01HostTests, T7_UnflaggedStopReachesTheClientAsZero) {
+  platf::usbip_gamepad_t backend;
+  auto feedback = queue();
+  ASSERT_EQ(backend.alloc({1, 0}, arrival(), feedback), 0);
+  auto endpoint = fake_transport::current[1];
+  endpoint->hid(rumble_report(64, 32));
+  drain(feedback);
+  lvg::driver::ds5_output_report stop {};
+  stop.report_id = 2;
+  endpoint->hid(stop);
+  const auto sent = rumbles(drain(feedback));
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent.back().data.rumble.lowfreq, 0);
+  EXPECT_EQ(sent.back().data.rumble.highfreq, 0);
+  backend.free(1);
+}
+
+// After a stop, light bar / trigger only reports never start the motors again.
+TEST_F(Rg01HostTests, T7_PartialUpdatesAfterStopNeverRestartTheMotors) {
+  platf::usbip_gamepad_t backend;
+  auto feedback = queue();
+  ASSERT_EQ(backend.alloc({2, 0}, arrival(), feedback), 0);
+  auto endpoint = fake_transport::current[2];
+  endpoint->hid(rumble_report(90, 90));
+  endpoint->hid(rumble_report(0, 0));
+  drain(feedback);
+  lvg::driver::ds5_output_report partial {};
+  partial.report_id = 2;
+  partial.motor_left = partial.motor_right = 200;  // not valid without a vibration flag
+  partial.valid_flag1 = lvg::driver::k_ds5_flag1_lightbar;
+  partial.lightbar_red = 9;
+  endpoint->hid(partial);
+  partial.valid_flag1 = 0;
+  partial.valid_flag0 = lvg::driver::k_ds5_flag0_right_trigger_effect;
+  partial.right_trigger.mode = 0x26;
+  endpoint->hid(partial);
+  for (const auto &message : rumbles(drain(feedback))) {
+    EXPECT_EQ(message.data.rumble.lowfreq, 0);
+    EXPECT_EQ(message.data.rumble.highfreq, 0);
+  }
+  backend.free(2);
+}
+
+// T3 error = 0: a short / wrong report changes nothing (no motor value from garbage).
+TEST_F(Rg01HostTests, T3_MalformedReportsDoNotTouchTheMotors) {
+  platf::usbip_gamepad_t backend;
+  auto feedback = queue();
+  ASSERT_EQ(backend.alloc({3, 0}, arrival(), feedback), 0);
+  auto endpoint = fake_transport::current[3];
+  endpoint->hid(rumble_report(0, 0));
+  drain(feedback);
+  auto report = rumble_report(250, 250);
+  const auto *raw = reinterpret_cast<const std::uint8_t *>(&report);
+  endpoint->handlers.hid_output({raw, sizeof(report) - 1});
+  endpoint->handlers.hid_output({raw, 4});
+  report.report_id = 0x31;  // not the USB output report
+  endpoint->hid(report);
+  EXPECT_TRUE(rumbles(drain(feedback)).empty());
+  backend.free(3);
+}
+
+// T4 no command: the host never repeats a motor value by itself (no keepalive of a nonzero value).
+TEST_F(Rg01HostTests, T4_NoNewCommandMeansNothingNewIsSent) {
+  platf::usbip_gamepad_t backend;
+  auto feedback = queue();
+  ASSERT_EQ(backend.alloc({4, 0}, arrival(), feedback), 0);
+  auto endpoint = fake_transport::current[4];
+  endpoint->hid(rumble_report(120, 60));
+  ASSERT_EQ(rumbles(drain(feedback)).size(), 1u);
+  for (int i = 0; i < 50; ++i) {
+    backend.update(4, {});
+  }
+  EXPECT_TRUE(rumbles(drain(feedback)).empty());
+  endpoint->hid(rumble_report(120, 60));  // same value again: not a new command for the client
+  EXPECT_TRUE(rumbles(drain(feedback)).empty());
+  backend.free(4);
+}
+
+// T2 end / disconnect: after the client is gone nothing more reaches its queue. Current design (REGRESSION_WATCH
+// RG01-T2 H column): the host does not send a final 0 at session end; the client stops its motors itself
+// (ARBS-A 3 s guard / stop sequence, ARBS-W stop). This test records that design.
+TEST_F(Rg01HostTests, T2_SessionEndSendsNothingMoreToTheGoneClient) {
+  sessions::set_application_active(true);
+  platf::usbip_gamepad_t backend;
+  auto feedback = queue();
+  ASSERT_EQ(backend.alloc({5, 0}, arrival(), feedback), 0);
+  auto endpoint = fake_transport::current[5];
+  endpoint->hid(rumble_report(100, 100));
+  ASSERT_EQ(rumbles(drain(feedback)).size(), 1u);
+  backend.free(5);
+  EXPECT_TRUE(drain(feedback).empty());  // no final value from free()
+  endpoint->hid(rumble_report(110, 110));  // a late game report
+  EXPECT_TRUE(drain(feedback).empty());
+}
+
+// T7 resume: the resumed client gets the latest value, which is 0 when the game stopped while paused.
+TEST_F(Rg01HostTests, T7_ResumeReplaysZeroWhenTheGameStoppedWhilePaused) {
+  sessions::set_application_active(true);
+  platf::usbip_gamepad_t backend;
+  auto metadata = arrival();
+  metadata.persist_after_disconnect = true;
+  auto feedback = queue();
+  ASSERT_EQ(backend.alloc({6, 0}, metadata, feedback), 0);
+  auto endpoint = fake_transport::current[6];
+  endpoint->hid(rumble_report(100, 100));
+  drain(feedback);
+  backend.free(6);  // paused, controller kept
+  endpoint->hid(rumble_report(0, 0));
+  auto resumed = queue();
+  ASSERT_EQ(backend.alloc({6, 1}, metadata, resumed), 0);
+  const auto sent = rumbles(drain(resumed));
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].id, 1);
+  EXPECT_EQ(sent[0].data.rumble.lowfreq, 0);
+  EXPECT_EQ(sent[0].data.rumble.highfreq, 0);
+  backend.free(6);
+  sessions::set_application_active(false);
+}

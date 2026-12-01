@@ -23,7 +23,9 @@
 // local includes
 #include "keylayout.h"
 #include "misc.h"
+#include "src/arbs_gamepad_notice.h"
 #include "src/config.h"
+#include "src/system_tray.h"
 #include "src/globals.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
@@ -236,6 +238,8 @@ namespace platf {
     // Set before init() so the ViGEmBus diagnostics can tell "no gamepad support at all" from
     // "a different driver is providing it".
     bool vhf_gamepad_available {false};
+    // ARBS-H 0.3.3 (H033 P2): the provider is the USB/IP DualSense, not the Vibepollo driver (log wording only).
+    bool usbip_dualsense_provides {false};
 
     [[nodiscard]] bool available() const noexcept {
       return driver_available;
@@ -250,7 +254,9 @@ namespace platf {
         // Only a problem if nothing else can provide a gamepad. With Vibepollo's own driver
         // present, ViGEmBus is simply not in use, and warning about it sends people chasing a
         // dependency they no longer need.
-        if (vhf_gamepad_available) {
+        if (usbip_dualsense_provides) {
+          BOOST_LOG(info) << "ViGEmBus is not installed; it is not needed for the USB/IP DualSense (usbip_ds5)."sv;
+        } else if (vhf_gamepad_available) {
           BOOST_LOG(info) << "ViGEmBus is not installed; the Vibepollo virtual gamepad driver is available."sv;
         } else {
           BOOST_LOG(warning) << "ViGEmBus is not installed or running; gamepad emulation will be unavailable until installed."sv;
@@ -568,6 +574,33 @@ namespace platf {
     return nr >= 0 && nr < MAX_GAMEPADS && raw->gamepad_backend[nr] == gamepad_backend_e::vhf;
   }
 
+  /**
+   * @brief ARBS-H 0.3.3 (H033 P2): tray notice for a controller that could not be created, worded for the backend
+   *        that failed, at most once per arbs::gamepad_notice::min_gap.
+   */
+  static void notify_gamepad_failure(arbs::gamepad_notice::failed_backend_e backend, bool vigem_installed) {
+    namespace gn = arbs::gamepad_notice;
+    static std::mutex notice_mutex;
+    static std::chrono::steady_clock::time_point last_notice {};
+    const auto notice = gn::notice_for_failure(backend, vigem_installed);
+    if (notice == gn::notice_e::none) {
+      return;
+    }
+    {
+      std::lock_guard lock {notice_mutex};
+      const auto now = std::chrono::steady_clock::now();
+      if (!gn::should_show(last_notice, now)) {
+        return;
+      }
+      last_notice = now;
+    }
+#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
+    const auto text = gn::text_for(notice);
+    // text_for returns string literals (null terminated, program lifetime).
+    system_tray::update_tray_gamepad_unavailable(text.title.data(), text.text.data(), text.legacy_path.data(), text.arbs_path.data());
+#endif
+  }
+
   static bool usbip_owns_gamepad(const input_raw_t *raw, int nr) {
     return nr >= 0 && nr < MAX_GAMEPADS && raw->gamepad_backend[nr] == gamepad_backend_e::usbip;
   }
@@ -591,9 +624,10 @@ namespace platf {
     raw.vigem = new vigem_t {};
     raw.vigem->vhf_gamepad_available = vhf_available &&
                                          (config::input.gamepad == "auto" || vhf_gamepad_selected());
-    raw.vigem->vhf_gamepad_available = raw.vigem->vhf_gamepad_available ||
-                                     (usbip_available && (config::input.gamepad == "usbip_ds5" ||
-                                                          dualsense_usbip_gamepad::enabled()));
+    raw.vigem->usbip_dualsense_provides = !raw.vigem->vhf_gamepad_available &&
+                                          (usbip_available && (config::input.gamepad == "usbip_ds5" ||
+                                                               dualsense_usbip_gamepad::enabled()));
+    raw.vigem->vhf_gamepad_available = raw.vigem->vhf_gamepad_available || raw.vigem->usbip_dualsense_provides;
     if (raw.vigem->init()) {
       delete raw.vigem;
       raw.vigem = nullptr;
@@ -1502,6 +1536,7 @@ namespace platf {
         return 0;
       }
       BOOST_LOG(error) << "Gamepad " << id.globalIndex << " could not create the requested DualSense USB/audio controller";
+      notify_gamepad_failure(arbs::gamepad_notice::failed_backend_e::usbip_dualsense, raw->vigem != nullptr && raw->vigem->available());
       return -1;
     }
 
@@ -1555,6 +1590,7 @@ namespace platf {
       // failing. The client-derived profile above is only a preference under auto.
       if (automatic_vhf_fallback) {
         BOOST_LOG(error) << "Gamepad " << id.globalIndex << " could not be created on the Vibepollo virtual gamepad driver"sv;
+        notify_gamepad_failure(arbs::gamepad_notice::failed_backend_e::vhf, vigem_available);
         return -1;
       }
 
@@ -1564,6 +1600,7 @@ namespace platf {
       // under `auto` chose nothing explicitly, so it may still fall back to ViGEmBus.
       if (explicit_profile && desired != vhf_profile_e::automatic && !steam_client_prefers_vhf) {
         BOOST_LOG(error) << "Gamepad " << id.globalIndex << " could not create the requested Vibepollo controller profile; refusing to substitute another profile"sv;
+        notify_gamepad_failure(arbs::gamepad_notice::failed_backend_e::vhf, vigem_available);
         return -1;
       }
 
@@ -1622,6 +1659,8 @@ namespace platf {
     const auto result = raw->vigem->alloc_gamepad_internal(id, feedback_queue, selectedGamepadType);
     if (result == 0) {
       raw->gamepad_backend[id.globalIndex] = gamepad_backend_e::vigem;
+    } else {
+      notify_gamepad_failure(arbs::gamepad_notice::failed_backend_e::vigem, vigem_available);
     }
 
     return result;

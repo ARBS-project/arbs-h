@@ -2122,6 +2122,11 @@ sunshine_register_component(NAME test_component_controller_speaker_pcm TEST_SOUR
 sunshine_register_component(NAME test_component_arbs_haptics_timing TEST_SOURCE unit/test_arbs_haptics_timing.cpp)
 # ARBS-H UI1b: header-only web shell choice (`/` default-interface redirect) and the PATCH /api/config merge step.
 sunshine_register_component(NAME test_component_arbs_webui_route TEST_SOURCE unit/test_arbs_webui_route.cpp)
+# ARBS-H 0.3.3 (H033 P2): header-only "gamepad unavailable" notice rules (no ViGEm notice for usbip_ds5).
+sunshine_register_component(NAME test_component_arbs_gamepad_notice TEST_SOURCE unit/test_arbs_gamepad_notice.cpp)
+# ARBS-H 0.3.3 (H033 #2, #3, P1 A): last connection attempt record and its diagnostics JSON (no address kept).
+sunshine_register_component(NAME test_component_arbs_connection_attempt TEST_SOURCE unit/test_arbs_connection_attempt.cpp
+    LINK_LIBRARIES nlohmann_json::nlohmann_json)
 sunshine_register_component(NAME test_component_arbs_config_patch TEST_SOURCE unit/test_arbs_config_patch.cpp
     LINK_LIBRARIES nlohmann_json::nlohmann_json)
 # ARBS-H R1a-fix1 F5/F6: unreadable TLS certificate -> one message (paths, what(), code); constructor only, no listener.
@@ -2160,6 +2165,10 @@ sunshine_register_component(NAME test_component_dualsense_usbip_gamepad TEST_SOU
     LINK_LIBRARIES nlohmann_json::nlohmann_json Boost::log Boost::process Boost::format sunshine_test_moonlight_headers Threads::Threads)
 if(TARGET test_component_dualsense_usbip_gamepad)
     set_tests_properties(test_component_dualsense_usbip_gamepad PROPERTIES TIMEOUT 30)
+    # ARBS-H 0.3.3 (H033, docs/REGRESSION_WATCH.md RG-01): the host part of the residual-vibration checks on its own,
+    # so `ctest -R rg01` runs it before every release.
+    add_test(NAME test_component_arbs_rg01_host COMMAND test_component_dualsense_usbip_gamepad --gtest_filter=Rg01HostTests.*)
+    set_tests_properties(test_component_arbs_rg01_host PROPERTIES LABELS "component" TIMEOUT 30)
 endif()
 # ARBS-H H2: header-only trigger status bytes, checked against the real Sony input encoder.
 sunshine_register_component(NAME test_component_arbs_trigger_status TEST_SOURCE unit/test_arbs_trigger_status.cpp

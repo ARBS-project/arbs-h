@@ -49,6 +49,8 @@ const initial = () => ({
     routerWan: { state: 'ok', kind: 'public', address: '203.0.113.7' },
     routerWanFail: false,
     routerWanDelay: 0,
+    // H033 (0.3.3): `last_attempt` of the diagnostics answer (null = no record), kinds and port numbers only.
+    lastAttempt: null,
   },
   routerWanCalls: 0,
   devices: [
@@ -114,7 +116,7 @@ function restorable(apps) {
 }
 
 const LOG = [
-  '[2026-11-25 10:00:00.001]: Info: ARBS-H 0.3.2 (based on Vibepollo 2.18.9)',
+  '[2026-11-25 10:00:00.001]: Info: ARBS-H 0.3.3 (based on Vibepollo 2.18.9)',
   '[2026-11-25 10:00:00.120]: Info: Gamepad: usbip_ds5 (DualSense)',
   '[2026-11-25 10:00:01.500]: Warning: Display helper: snapshot missing',
   '[2026-11-25 10:00:02.010]: Info: Configuration UI available at [https://localhost:47990]',
@@ -202,7 +204,7 @@ const server = createServer(async (req, res) => {
   if (p === '/api/metadata')
     return json(res, {
       status: true,
-      version: '0.3.2',
+      version: '0.3.3',
       platform: 'windows',
       architecture: 'x86_64',
       branch: 'arbs-h',
@@ -260,7 +262,7 @@ const server = createServer(async (req, res) => {
   }
   if (p === '/api/config' && m === 'GET') {
     if (state.configReadFail) return json(res, { status: false, error: 'mock: config read fails' }, 500);
-    return json(res, { status: true, platform: 'windows', version: '0.3.2', ...state.config });
+    return json(res, { status: true, platform: 'windows', version: '0.3.3', ...state.config });
   }
   if (p === '/api/config' && m === 'PATCH') {
     const patch = await body(req);
@@ -297,6 +299,7 @@ const server = createServer(async (req, res) => {
         interfaces: state.net.interfaces,
         interfaces_supported: true,
         risk: { upnp_with_wan_origin: upnpOn && wan, origin_wan: wan },
+        last_attempt: state.net.lastAttempt ?? null,
       }),
     );
   }

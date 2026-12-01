@@ -2644,8 +2644,8 @@ namespace config {
         service_ctrl::wait_for_ui_ready();
       }
 
-      // Launch the web UI
-      launch_ui();
+      // Launch the web UI (ARBS-H 0.3.3 H033 #4: the ARBS WebUI when arbs_webui_default selects it)
+      launch_ui(std::nullopt, "/arbs/");
 
       // Always return 1 to ensure Sunshine doesn't start normally
       return 1;

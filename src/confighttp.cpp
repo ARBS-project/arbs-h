@@ -48,6 +48,7 @@
 // local includes
 #include "arbs_config_patch.h"
 #include "arbs_listener_status.h"  // ARBS-H 0.3.0 S4
+#include "arbs_gamepad_notice.h"  // ARBS-H 0.3.3 H033 P2: ViGEmBus is not required for usbip_ds5
 #include "arbs_network_diagnostics.h"  // ARBS-H 0.3.0 S1: GET /api/network/diagnostics
 #include "upnp.h"  // ARBS-H 0.3.0 S2: upnp::last_status()
 #ifdef _WIN32
@@ -137,6 +138,10 @@ namespace confighttp {
    * @return `true` unless a selected VHF backend is ready to provide controllers.
    */
   static bool is_vigem_required() {
+    // ARBS-H 0.3.3 (H033 P2): usbip_ds5 never needs ViGEmBus (arbs_gamepad_notice.h, same rule as before otherwise).
+    if (!arbs::gamepad_notice::needs_vigem(config::input.gamepad, true)) {
+      return false;
+    }
     const bool vhf_allowed = config::input.gamepad == "auto" ||
                              config::input.gamepad.starts_with("vhf");
     return !vhf_allowed || !platf::is_virtual_gamepad_driver_available();
@@ -1633,6 +1638,23 @@ namespace confighttp {
       return exists && !error;
     }
   }  // namespace
+
+  std::string web_ui_entry_path(std::string_view legacy_path, const std::optional<std::string> &arbs_path) {
+    if (!arbs_path || arbs_path->empty()) {
+      return std::string {legacy_path};
+    }
+    std::optional<std::string> setting;
+    try {
+      setting = read_webui_default_setting();
+    } catch (...) {
+      setting.reset();  // unreadable config: same as no line (the ARBS WebUI default)
+    }
+    std::optional<std::string_view> setting_view;
+    if (setting) {
+      setting_view = std::string_view {*setting};
+    }
+    return arbs::webui_route::entry_path(legacy_path, std::string_view {*arbs_path}, setting_view, arbs_web_ui_shell_exists());
+  }
 
   /**
    * @brief Serve a built browser asset from the isolated web root.
@@ -3302,6 +3324,9 @@ namespace confighttp {
     in.upnp_enabled = config::sunshine.flags[config::flag::UPNP];
     in.upnp = upnp::last_status();
     in.origin_wan = net::from_enum_string(config::nvhttp.origin_web_ui_allowed) > net::LAN;
+    // 0.3.3 (H033 #2, #3, P1 A): what the server saw during the last connection attempt (no address).
+    in.last_attempt = arbs::attempt::last().get();
+    in.now = arbs::attempt::clock::now();
 #ifdef _WIN32
     in.interfaces_supported = true;
     in.interfaces = platf::arbs_interface_addresses();

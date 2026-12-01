@@ -33,7 +33,8 @@ test('status page: automatic check only when on; off = state "off", no fetch, "�
   const view = read('views/StatusView.vue');
   const auto = /async function autoCheck\(\)[\s\S]*?\n\}/.exec(view)?.[0] ?? '';
   // O2: the decision is utils/updates.ts autoUpdateCheck (tested below with a counted fetch)
-  assert.match(auto, /if \(\(await autoUpdateCheck\(settings, checkUpdates\)\) === 'off'\) updateState\.value = 'off';/);
+  // 0.3.3 (H033, H032 V2-O1): off has its own words when the settings could not be read
+  assert.match(auto, /if \(\(await autoUpdateCheck\(settings, checkUpdates\)\) === 'off'\) \{\s*updateUnread\.value = !settings\.loaded;\s*updateState\.value = 'off';\s*\}/);
   const mounted = /onMounted\(\(\) => \{[\s\S]*?\}\);/.exec(view)?.[0] ?? '';
   assert.match(mounted, /void autoCheck\(\);/);
   assert.doesNotMatch(mounted, /checkUpdates\(\)/, 'no direct check on open');
@@ -53,8 +54,8 @@ test('account page: the switch, its help, and one line about the server check', 
   assert.match(en.account.update_check_server, /separate/);
   assert.equal(ko.status.update_off, '업데이트 확인 꺼짐');
   assert.equal(ko.status.update_check_now, '지금 확인');
-  // save bar search finds it
-  assert.match(read('components/SaveBar.vue'), /key: 'arbs_webui_update_check', label: 'account\.update_check', to: '\/account'/);
+  // setting search (top of the page since 0.3.3) finds it
+  assert.match(read('logic/config.ts'), /key: 'arbs_webui_update_check', label: 'account\.update_check', to: '\/account'/);
 });
 
 test('server: the key is a WebUI-only option (no "Unrecognized configurable option" warning)', () => {

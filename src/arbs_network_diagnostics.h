@@ -12,6 +12,7 @@
  */
 #pragma once
 
+#include "arbs_connection_attempt.h"
 #include "arbs_listener_status.h"
 #include "arbs_network_policy.h"
 
@@ -32,7 +33,49 @@ namespace arbs::netdiag {
     bool origin_wan = false;  ///< origin_web_ui_allowed is wan
     bool interfaces_supported = false;  ///< Windows only
     std::vector<netpolicy::interface_t> interfaces;
+    /// 0.3.3 (H033 #2, #3, P1 A): last connection attempt (kinds, flags and sizes only, no address).
+    attempt::state_t last_attempt {};
+    attempt::clock::time_point now {};
   };
+
+  /**
+   * 0.3.3 (H033 #2, #3, P1 A): `last_attempt` of the diagnostics body. null = no request seen since ARBS-H started.
+   * ports = the six forwarded ports with the real numbers (base + offset) and received / not received.
+   */
+  inline nlohmann::json attempt_json(const attempt::state_t &state, int base_port, attempt::clock::time_point now) {
+    bool any = state.started;
+    for (const auto seen : state.last_seen) {
+      any = any || seen != attempt::clock::time_point {};
+    }
+    if (!any) {
+      return nullptr;
+    }
+    nlohmann::json ports = nlohmann::json::array();
+    for (std::size_t i = 0; i < attempt::port_count; ++i) {
+      const auto port = static_cast<attempt::port_e>(i);
+      const auto meta = attempt::info(port);
+      ports.push_back({
+        {"role", std::string(meta.role)},
+        {"proto", std::string(meta.proto)},
+        {"port", base_port + meta.offset},
+        {"received", attempt::received(state, port, now)},
+      });
+    }
+    nlohmann::json out;
+    out["started"] = state.started;
+    out["age_s"] = state.started ? std::chrono::duration_cast<std::chrono::seconds>(now - state.start).count() : 0;
+    out["source"] = std::string(attempt::to_string(state.source));
+    out["ports"] = ports;
+    out["audio_missing_warning"] = state.audio_missing_warning;
+    out["audio_port"] = base_port + netpolicy::offset_audio;
+    nlohmann::json display;
+    display["requested"] = state.requested_width > 0 ? nlohmann::json {{"width", state.requested_width}, {"height", state.requested_height}, {"fps", state.requested_fps}} : nlohmann::json(nullptr);
+    display["capture"] = state.capture_width > 0 ? nlohmann::json {{"width", state.capture_width}, {"height", state.capture_height}} : nlohmann::json(nullptr);
+    display["virtual_display"] = std::string(attempt::to_string(state.virtual_display));
+    display["differs"] = attempt::display_differs(state);
+    out["display"] = display;
+    return out;
+  }
 
   inline nlohmann::json ports_json(const std::vector<netpolicy::port_entry_t> &ports) {
     nlohmann::json out = nlohmann::json::array();
@@ -96,6 +139,7 @@ namespace arbs::netdiag {
       {"upnp_with_wan_origin", in.upnp_enabled && in.origin_wan},
       {"origin_wan", in.origin_wan},
     };
+    out["last_attempt"] = attempt_json(in.last_attempt, in.port, in.now);
     return out;
   }
 

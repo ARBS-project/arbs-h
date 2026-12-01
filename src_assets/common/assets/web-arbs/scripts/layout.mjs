@@ -104,7 +104,7 @@ async function context(browser, theme, viewport) {
  */
 function measureInPage() {
   window.scrollTo(0, 0);
-  const BOX = '.card, .grid > *, .page__head, .savebar, .topbar, .overlay__panel, .remote__steps, .banner, .remote__never';
+  const BOX = '.card, .grid > *, .page__head, .shell__top, .topbar, .overlay__panel, .remote__steps, .banner, .remote__never';
   const TEXT =
     'small.muted, p.muted, p.reason, .card__title, .card__subtitle, .action__help, .field > span, .switch strong, .check > span, .page__head p, .banner, legend, .swap';
   const visible = (el) => {

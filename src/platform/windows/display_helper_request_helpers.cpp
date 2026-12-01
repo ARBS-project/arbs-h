@@ -12,6 +12,7 @@
   #include "src/display_device.h"
   #include "src/display_helper_saved_placement.h"
   #include "src/globals.h"
+  #include "src/arbs_connection_attempt.h"  // ARBS-H 0.3.3 H033 P1 plan A
   #include "src/logging.h"
   #include "src/platform/common.h"
   #include "src/platform/windows/display_helper_coordinator.h"
@@ -486,9 +487,12 @@ namespace display_helper_integration::helpers {
     });
     if (!target_policy.dispatch) {
       BOOST_LOG(warning) << "Display helper: virtual display target identity is not ready; skipping display configuration changes to avoid targeting a physical display.";
+      // ARBS-H 0.3.3 (H033 P1 plan A): shown in the ARBS WebUI with the requested and the captured size.
+      arbs::attempt::last().set_virtual_display(arbs::attempt::virtual_display_e::skipped);
       builder.set_action(DisplayApplyAction::Skip);
       return false;
     }
+    arbs::attempt::last().set_virtual_display(arbs::attempt::virtual_display_e::ready);
     vd_cfg.m_device_id = target_device_id;
     const auto layout_flags = describe_layout(layout);
     // VerifyOnly validates an already active extended target without preparing

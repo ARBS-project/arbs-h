@@ -33,8 +33,11 @@ extern "C" {
 
 using namespace std::literals;
 
-void launch_ui(const std::optional<std::string> &path) {
-  std::string url = confighttp::get_web_ui_url(path ? std::string_view {*path} : std::string_view {});
+void launch_ui(const std::optional<std::string> &path, const std::optional<std::string> &arbs_path) {
+  // ARBS-H 0.3.3 (H033 #4): every host-side entry point (tray menu, pairing notice, gamepad notice, shortcut
+  // launch) follows arbs_webui_default the same way (arbs_webui_route.h entry_path).
+  const std::string chosen = confighttp::web_ui_entry_path(path ? std::string_view {*path} : std::string_view {}, arbs_path);
+  std::string url = confighttp::get_web_ui_url(chosen);
   platf::open_url(url);
 }
 

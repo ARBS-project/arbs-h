@@ -100,7 +100,7 @@ namespace system_tray {
 
   void tray_open_ui_cb([[maybe_unused]] struct tray_menu *item) {
     BOOST_LOG(info) << "Opening UI from system tray"sv;
-    launch_ui();
+    launch_ui(std::nullopt, "/arbs/");  // H033 #4: same rule as the other entry points
   }
 
   void
@@ -569,7 +569,8 @@ namespace system_tray {
       tray.notification_icon = TRAY_ICON_LOCKED;
       tray.tooltip = PROJECT_NAME;
       tray.notification_cb = []() {
-        launch_ui("/clients");
+        // ARBS-H 0.3.3 (H033 #4): the ARBS WebUI PIN page when arbs_webui_default selects the ARBS WebUI.
+        launch_ui("/clients", "/arbs/devices/pair");
       };
       tray_update(&tray);
     });
@@ -626,20 +627,25 @@ namespace system_tray {
     });
   }
 
-  void update_tray_vigem_missing() {
-    run_on_tray_thread([]() {
+  void update_tray_gamepad_unavailable(const char *title, const char *text, const char *legacy_path, const char *arbs_path) {
+    run_on_tray_thread([title, text, legacy_path, arbs_path]() {
       tray.notification_title = nullptr;
       tray.notification_text = nullptr;
       tray.notification_cb = nullptr;
       tray.notification_icon = nullptr;
       tray.icon = TRAY_ICON;
 
-      tray.notification_title = "Gamepad Input Unavailable";
-      tray.notification_text = "ViGEm is not installed. Click for setup info";
+      // ARBS-H 0.3.3 (H033 P2): the click callback is a plain function pointer, so the pages go through statics.
+      static const char *s_legacy_path = "/";
+      static const char *s_arbs_path = "/arbs/controller";
+      s_legacy_path = legacy_path;
+      s_arbs_path = arbs_path;
+      tray.notification_title = title;
+      tray.notification_text = text;
       tray.notification_icon = TRAY_ICON;
       tray.tooltip = PROJECT_NAME;
       tray.notification_cb = []() {
-        launch_ui("/");
+        launch_ui(std::string {s_legacy_path}, std::string {s_arbs_path});
       };
       tray_update(&tray);
     });

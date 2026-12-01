@@ -44,7 +44,9 @@ const M = 'views/StatsView.vue';
 /** H021 (EA-H021-R-02 / R-03): statistics moved from UI1 tier 2 (and 2 advanced items) to this UI. */
 const H021 = 'EA-H021-R-02';
 const TOP = 'components/TopBar.vue';
-const SAVE = 'components/SaveBar.vue';
+// 0.3.3 (H033 #6): the save bar is gone; saving is per card, search and "restart needed" are at the top.
+const SAVE = 'components/CardSave.vue';
+const SEARCH = 'components/SettingSearch.vue';
 const LOGIN = 'components/LoginOverlay.vue';
 const OFF = 'components/OfflineOverlay.vue';
 const FOOT = 'components/FooterNotice.vue';
@@ -56,7 +58,7 @@ export const FEATURES: FeatureEntry[] = [
   { id: 'H-NAV-06', card: 'X', files: [TOP], place: '상단 "전체 설정(기존 화면)" 링크 /settings' },
   { id: 'H-NAV-07', card: 'T', files: [NAVDATA], place: '메뉴 "문제 해결" → /arbs/troubleshoot' },
   { id: 'H-NAV-08', card: 'U', files: [U], place: '계정 카드 "로그아웃" 버튼' },
-  { id: 'H-NAV-10', card: 'X', files: [SAVE], place: '저장 막대 상태(저장 중·저장됨·지연·다시 시작 필요)' },
+  { id: 'H-NAV-10', card: 'X', files: [SAVE], place: '카드 저장 결과 알림(저장됨·지연·다시 시작 필요) + 위쪽 다시 시작 알림' },
   { id: 'H-NAV-11', card: 'U', files: [U, TOP], place: '상단 고정 테마 버튼 + 계정 카드 화면 모양' },
   { id: 'H-NAV-12', card: 'U', files: [LOGIN], place: '로그인 덮개' },
   { id: 'H-NAV-13', card: 'X', files: [OFF], place: '연결 끊김 덮개(하트비트 /api/configLocale)' },
@@ -87,8 +89,8 @@ export const FEATURES: FeatureEntry[] = [
   { id: 'H-SET-203', card: 'C', files: [C], place: '"고급" 접힘 안 "정밀 ENet 시계" 스위치' },
   { id: 'H-SET-204', card: 'C', files: [C], place: '"트리거 상태" h2b/enabled/disabled' },
   { id: 'H-SET-205', card: 'C', files: [C], place: '게임패드 종류 칸의 DualSense(usbip_ds5) 선택지' },
-  { id: 'H-SET-208', card: 'X', files: [SAVE], place: '저장 막대 안내(명시 저장·적용·다시 시작)' },
-  { id: 'H-SET-209', card: 'X', files: [SAVE], place: '저장 막대 설정 찾기·다시 불러오기·되돌리기·저장·다시 시작 필요' },
+  { id: 'H-SET-208', card: 'X', files: [SAVE], place: '카드별 "저장"(명시 저장·적용·다시 시작)' },
+  { id: 'H-SET-209', card: 'X', files: [SEARCH], place: '위쪽 설정 찾기(저장은 카드별)' },
   { id: 'H-TRBL-01', card: 'T', files: [T], place: '"강제 종료"' },
   { id: 'H-TRBL-02', card: 'T', files: [T], place: '"ARBS-H 다시 시작"' },
   { id: 'H-TRBL-04', card: 'T', files: [T], place: '"로그 내보내기"' },
@@ -118,7 +120,7 @@ export const FEATURES: FeatureEntry[] = [
   { id: 'H-V2LOG-01', card: 'T', files: [T], place: '실시간 따라가기·멈춤·새로 고침' },
   { id: 'H-V2LOG-02', card: 'T', files: [T], place: '출처·심각도·검색·이전/다음 일치' },
   { id: 'H-V2LOG-03', card: 'T', files: [T], place: '요약(오류·경고·줄 수)·보이는 줄 복사·묶음 받기' },
-  { id: 'H-V2SET-01', card: 'X', files: [SAVE], place: '저장 막대(H-SET-209와 하나)' },
+  { id: 'H-V2SET-01', card: 'X', files: [SAVE], place: '카드별 저장(H-SET-208과 하나)' },
   { id: 'H-V2SET-04', card: 'V', files: [V], place: '가상 디스플레이 드라이버 상태 + 디스플레이 상태 초기화' },
   { id: 'H-V2MNT-02', card: 'S', files: [S], place: '펼침 "버전 정보"(버전·플랫폼·브랜치·커밋·출시일·릴리스 노트)' },
   { id: 'H-V2MNT-03', card: 'T', files: [T], place: '로그 묶음·크래시 묶음 받기' },

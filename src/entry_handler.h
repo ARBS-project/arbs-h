@@ -15,12 +15,14 @@
 /**
  * @brief Launch the Web UI.
  * @param path Optional path to append to the base URL.
+ * @param arbs_path ARBS-H 0.3.3 (H033 #4): page in the ARBS WebUI (for example "/arbs/devices/pair") opened instead of
+ *        `path` when the `arbs_webui_default` setting selects the ARBS WebUI and the ARBS WebUI is installed.
  * @examples
  * launch_ui();
  * launch_ui("/pin");
  * @examples_end
  */
-void launch_ui(const std::optional<std::string> &path = std::nullopt);
+void launch_ui(const std::optional<std::string> &path = std::nullopt, const std::optional<std::string> &arbs_path = std::nullopt);
 
 /**
  * @brief Functions for handling command line arguments.

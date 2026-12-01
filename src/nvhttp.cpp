@@ -108,6 +108,7 @@
 #include "webrtc_stream.h"
 #include "zwpad.h"
 #include "arbs_listener_status.h"  // ARBS-H 0.3.0 S4: listener bind result for the diagnostics API
+#include "arbs_connection_attempt.h"  // ARBS-H 0.3.3 H033 #3 / P1 A: last connection attempt record
 
 using namespace std::literals;
 
@@ -3245,7 +3246,9 @@ namespace nvhttp {
       if (include_identity_log_fields) {
         BOOST_LOG(info) << "Display mode for client ["sv << verified_client->name << "] requested to ["sv << requested_mode_text << ']';
       } else {
-        BOOST_LOG(info) << "Requested display mode accepted.";
+        // ARBS-H 0.3.3 (H033 P1 plan A): the mode is not an identity field; log it so "asked 1080p, got 720p" is visible.
+        BOOST_LOG(info) << "Requested display mode accepted: "sv
+                        << arbs::attempt::mode_text(launch_session->width, launch_session->height, arbs::attempt::whole_fps(launch_session->fps)) << '.';
       }
 
       if (verified_client->display_mode.empty()) {
@@ -3479,6 +3482,14 @@ namespace nvhttp {
       launch_session->rtsp_url_scheme = launch_session->rtsp_cipher ? "rtspenc://"s : "rtsp://"s;
       if (request) {
         launch_session->rtsp_source_address = request->remote_endpoint().address().to_string();
+        // ARBS-H 0.3.3 (H033 #3, P1 A): a new connection attempt (launch / resume over HTTPS). Only the address kind is kept.
+        arbs::attempt::last().begin(
+          arbs::attempt::source_of(request->remote_endpoint().address()),
+          launch_session->width,
+          launch_session->height,
+          launch_session->fps,
+          arbs::attempt::clock::now()
+        );
       }
 
       launch_session->client_do_cmds = verified_client->do_cmds;
@@ -3719,17 +3730,9 @@ namespace nvhttp {
         }
         named_cert_p->cert = std::move(client.cert);
         named_cert_p->uuid = uuid_util::uuid_t::generate().string();
-        // If the device is the first one paired with the server, assign full permission.
-        bool first_client = false;
-        {
-          std::lock_guard<std::mutex> lock(client_mutex);
-          first_client = client_root.named_devices.empty();
-        }
-        if (first_client) {
-          named_cert_p->perm = PERM::_all;
-        } else {
-          named_cert_p->perm = PERM::_default;
-        }
+        // ARBS-H 0.3.3 (H033 #5): the first device and every new device get the same default (everything except
+        // server commands and reading the host clipboard, crypto.h PERM::_default). Before: first = _all, others = view | list.
+        named_cert_p->perm = PERM::_default;
 
         named_cert_p->enable_legacy_ordering = true;
         named_cert_p->allow_client_commands = true;
@@ -7418,6 +7421,7 @@ launch_session->exact_target_hold.reset();
     https_server.default_resource["GET"] = not_found<SunshineHTTPS>;
     https_server.default_resource["POST"] = not_found<SunshineHTTPS>;
     https_server.resource["^/serverinfo$"]["GET"] = [run_discovery_nvhttp](auto resp, auto req) {
+      arbs::attempt::last().mark(arbs::attempt::port_e::https, arbs::attempt::clock::now());  // H033 #3
       run_discovery_nvhttp([resp = std::move(resp), req = std::move(req)]() mutable {
         serverinfo<SunshineHTTPS>(std::move(resp), std::move(req));
       });
@@ -7605,6 +7609,7 @@ launch_session->exact_target_hold.reset();
     http_server.default_resource["GET"] = not_found<SimpleWeb::HTTP>;
     http_server.default_resource["POST"] = not_found<SimpleWeb::HTTP>;
     http_server.resource["^/serverinfo$"]["GET"] = [run_discovery_nvhttp](auto resp, auto req) {
+      arbs::attempt::last().mark(arbs::attempt::port_e::http, arbs::attempt::clock::now());  // H033 #3
       run_discovery_nvhttp([resp = std::move(resp), req = std::move(req)]() mutable {
         serverinfo<SimpleWeb::HTTP>(std::move(resp), std::move(req));
       });

@@ -8,6 +8,7 @@ import { useI18n } from 'vue-i18n';
 
 import { apiDelete, apiGet, apiPost } from '@/api/client';
 import ActionRow from '@/components/ActionRow.vue';
+import CardSave from '@/components/CardSave.vue';
 import { RESOLUTION_OPTIONS, VIRTUAL_DISPLAY_MODES } from '@/logic/config';
 import { firstReason, isWindows, offlineReason, snapshotReason } from '@/logic/rules';
 import { useHostStore } from '@/stores/host';
@@ -97,6 +98,7 @@ onMounted(loadGolden);
           </select>
           <small class="muted">{{ t('display.resolution_help') }}</small>
         </label>
+        <CardSave card="display_stream" />
       </section>
 
       <section class="card" data-card="V" data-feature="H-V2SET-04">

@@ -71,7 +71,10 @@ namespace crypto {
     _allow_view = view | launch,  // If no view permission is granted, disconnect the device upon permission update
     _all_actions = list | view | launch,
 
-    _default = view | list,  // Default permissions for new clients
+    // ARBS-H 0.3.3 (H033 #5, EA-H033-R-01): every permission except "run server commands" and "read the host
+    // clipboard" (= _all & ~(server_cmd | clipboard_read)), for the first device and every new device, and for a
+    // re-paired device that had no permissions left. Devices already paired keep what they have. Was view | list.
+    _default = _all_inputs | clipboard_set | file_upload | file_dwnload | _all_actions,  // Default permissions for new clients
     _no = 0,  // No permissions are granted
     _all = _all_inputs | _all_opeiations | _all_actions,  // All current permissions
   };

@@ -89,8 +89,10 @@ namespace system_tray {
 
   void update_tray_client_connected(std::string client_name);
   /**
-   * @brief Spawns a notification when ViGEm is missing.
-   * Clicking it opens the Web UI Dashboard for more information.
+   * @brief ARBS-H 0.3.3 (H033 P2): notification when a controller could not be created.
+   * Replaces the old "ViGEm is not installed" notice that every stream showed. Clicking it opens the
+   * controller page (ARBS WebUI when arbs_webui_default selects it, otherwise `legacy_path`).
+   * The four strings must stay valid for the program lifetime (arbs_gamepad_notice.h string literals).
    */
-  void update_tray_vigem_missing();
+  void update_tray_gamepad_unavailable(const char *title, const char *text, const char *legacy_path, const char *arbs_path);
 }  // namespace system_tray
