@@ -319,6 +319,11 @@ const server = createServer(async (req, res) => {
   if (p === '/api/pin') return json(res, { status: true });
   if (p === '/api/apps' && m === 'GET') return json(res, { apps: state.apps, 'restorable-system-apps': restorable(state.apps) });
   if (/^\/api\/apps\/[^/]+\/(cover|icon)$/.test(p)) return file(res, join(images, 'logo-apollo-45.png'));
+  // H033 F1: record app saves (the backup import posts the app as it will be stored).
+  if (p === '/api/apps' && m === 'POST') {
+    state.appPosts = [...(state.appPosts ?? []), await body(req)];
+    return json(res, { status: true });
+  }
   if (p.startsWith('/api/apps') || p.startsWith('/api/display') || p === '/api/reset-display-device-persistence') {
     if (p === '/api/display/golden_status') return json(res, state.golden);
     if (m !== 'GET') return json(res, { status: true });

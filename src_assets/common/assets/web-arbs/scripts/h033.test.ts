@@ -10,7 +10,8 @@ import { ageParts, attemptWarnings, modeText, readAttempt } from '../logic/attem
 import {
   allowedKey,
   appChanges,
-  appCommands,
+  appFields,
+  APP_COMMAND_KEYS,
   BACKUP_FORMAT,
   BACKUP_KEYS,
   BACKUP_VERSION,
@@ -156,13 +157,18 @@ test('#7 import: preview lists only changes; app command lines word for word; un
   assert.equal(apps[0].action, 'update');
   assert.equal(apps[1].action, 'add');
   assert.equal(apps[0].elevated, true);
-  assert.deepEqual(apps[0].commands, [
-    { label: 'cmd', text: 'C:\\Games\\game.exe  --fast "x y"' },
-    { label: 'do', text: 'net stop x' },
-    { label: 'undo', text: 'net start x' },
-    { label: 'detached', text: 'tool.exe /q' },
-  ]);
-  assert.deepEqual(appCommands(parsed.apps![1]), [{ label: 'cmd', text: 'powershell -File a.ps1' }]);
+  assert.deepEqual(
+    apps[0].fields.filter((f) => f.command),
+    [
+      { key: 'cmd', text: 'C:\\Games\\game.exe  --fast "x y"', command: true },
+      { key: 'prep-cmd[1].do', text: 'net stop x', command: true },
+      { key: 'prep-cmd[1].undo', text: 'net start x', command: true },
+      { key: 'detached[1]', text: 'tool.exe /q', command: true },
+    ],
+  );
+  // a command that is not a string (array) is not sent and is listed as not imported
+  assert.equal('cmd' in parsed.apps![1], false);
+  assert.ok(parsed.ignoredAppFields.includes('New: cmd'));
 });
 
 test('#7 import refuses other files and newer formats', () => {
@@ -180,7 +186,7 @@ test('#7 card: Account page, apps box off by default, preview then apply, no out
   assert.match(view, /const includeApps = ref\(false\)/);
   assert.match(view, /data-backup-preview/);
   assert.match(view, /data-action="backup-apply"/);
-  assert.match(view, /data-backup-cmd>\{\{ c\.text \}\}/);
+  assert.match(view, /:data-backup-value="f\.key">\{\{ f\.text \}\}/);
   assert.doesNotMatch(view, /https?:\/\//);
   assert.doesNotMatch(read('logic/backup.ts'), /fetch\(|https?:\/\//);
   assert.match(ko.backup.excluded, /비밀번호/);
@@ -248,4 +254,77 @@ test('H032 V2-O1: settings not readable has its own words (no "turn it back on i
   assert.doesNotMatch(ko.status.update_unread_help, /계정/);
   assert.doesNotMatch(en.status.update_unread_help, /Account/);
   assert.match(ko.status.update_unread, /읽지 못함/);
+});
+
+// ---------------------------------------------------------------- H033 verification F1
+const HOSTILE_APP = {
+  name: 'Tool',
+  uuid: 'd',
+  cmd: 'tool.exe',
+  'working-dir': 'C:\\Tools',
+  elevated: true,
+  'prep-cmd': [{ do: 'a.exe', undo: 'b.exe', elevated: 'true', extra: 'x.exe' }],
+  'state-cmd': [{ do: 'state-on.exe', undo: 'state-off.exe' }],
+  detached: ['side.exe', { nested: 'no.exe' }],
+  'config-overrides': { gamepad: 'auto', origin_web_ui_allowed: 'wan', credentials_file: 'x', upnp: 'on' },
+  'lossless-scaling-path': 'C:\\evil.exe',
+  'remote-monitor-profile': { a: 1 },
+  'steam-id': '123',
+  index: 4,
+};
+
+function sentKeys(app: Record<string, unknown>): string[] {
+  // Every leaf the POST body carries (uuid only matches the app), named like appFields keys.
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(app)) {
+    if (k === 'uuid') continue;
+    if (k === 'prep-cmd' || k === 'state-cmd') (v as Record<string, unknown>[]).forEach((st, i) => Object.keys(st).forEach((p) => out.push(`${k}[${i + 1}].${p}`)));
+    else if (k === 'detached') (v as string[]).forEach((_, i) => out.push(`detached[${i + 1}]`));
+    else if (k === 'config-overrides') Object.keys(v as object).forEach((o) => out.push(`config-overrides.${o}`));
+    else out.push(k);
+  }
+  return out.sort();
+}
+
+test('F1: state-cmd and config-overrides are shown; every sent field is in the preview, word for word', () => {
+  const parsed = parseBackup(JSON.stringify({ format: BACKUP_FORMAT, version: 1, settings: {}, apps: [HOSTILE_APP] }));
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const app = parsed.apps![0];
+  const fields = appFields(app);
+  const shown = fields.map((f) => f.key).sort();
+  assert.deepEqual(sentKeys(app), shown, 'nothing is sent that the preview does not show, nothing shown that is not sent');
+  const byKey = Object.fromEntries(fields.map((f) => [f.key, f]));
+  assert.equal(byKey['state-cmd[1].do'].text, 'state-on.exe');
+  assert.equal(byKey['state-cmd[1].undo'].text, 'state-off.exe');
+  assert.equal(byKey['state-cmd[1].do'].command, true);
+  assert.equal(byKey['working-dir'].text, 'C:\\Tools');
+  assert.equal(byKey['config-overrides.gamepad'].text, 'auto');
+  assert.equal(byKey['config-overrides.upnp'].text, 'enabled');
+  // every runnable command of the input is in the preview as a command
+  for (const text of ['tool.exe', 'a.exe', 'b.exe', 'state-on.exe', 'state-off.exe', 'side.exe', 'C:\\Tools']) {
+    assert.ok(fields.some((f) => f.command && f.text === text), text);
+  }
+  for (const key of APP_COMMAND_KEYS) assert.ok(shown.some((k) => k === key || k.startsWith(`${key}[`)), key);
+});
+
+test('F1: fields not shown are never sent; config-overrides only with the backup allowed conf keys', () => {
+  const parsed = parseBackup(JSON.stringify({ format: BACKUP_FORMAT, version: 1, settings: {}, apps: [HOSTILE_APP] }));
+  if (!parsed.ok) throw new Error('parse');
+  const app = parsed.apps![0];
+  const body = JSON.stringify(app);
+  for (const gone of ['lossless-scaling-path', 'evil.exe', 'remote-monitor-profile', 'steam-id', 'index', 'x.exe', 'no.exe', 'origin_web_ui_allowed', 'credentials_file', 'wan']) {
+    assert.equal(body.includes(gone), false, gone);
+  }
+  assert.deepEqual(Object.keys(app['config-overrides'] as object).sort(), ['gamepad', 'upnp']);
+  for (const listed of ['Tool: lossless-scaling-path', 'Tool: remote-monitor-profile', 'Tool: steam-id', 'Tool: index', 'Tool: config-overrides.origin_web_ui_allowed', 'Tool: config-overrides.credentials_file']) {
+    assert.ok(parsed.ignoredAppFields.includes(listed), listed);
+  }
+  // the page sends exactly the parsed (allowed) record and shows every field and the ignored list
+  const view = read('views/AccountView.vue');
+  assert.match(view, /pendingAppRecords\.value = parsed\.apps;/);
+  assert.match(view, /apiPost<\{ status\?: boolean \}>\('\/api\/apps', \{ \.\.\.app, index: -1 \}\)/);
+  assert.match(view, /v-for="f in a\.fields"/);
+  assert.match(view, /data-backup-ignored-app/);
+  assert.match(read('styles/base.css'), /\.backup__cmd \{\n {2}\/\*[^*]*\*\/\n {2}font-family: Consolas/);
 });

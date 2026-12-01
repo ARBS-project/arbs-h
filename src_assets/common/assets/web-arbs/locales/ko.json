@@ -841,20 +841,18 @@
     "col_before": "지금",
     "col_after": "불러온 뒤",
     "default_value": "(기본값)",
-    "apps_warning": "아래 앱의 명령은 ARBS-H가 앱을 시작할 때 이 PC에서 실행됩니다. 모르는 명령이 있으면 적용하지 마세요.",
+    "apps_warning": "아래 앱의 항목은 파일 그대로 들어갑니다. \"이 PC에서 실행되는 명령\" 표시가 있는 값은 ARBS-H가 앱을 시작·끝낼 때 이 PC에서 실행합니다. 모르는 명령이 있으면 적용하지 마세요.",
     "app_add": "새로 추가",
     "app_update": "같은 앱을 바꿈",
     "app_elevated": "관리자 권한으로 실행",
     "app_no_command": "실행 명령 없음",
-    "cmd_cmd": "실행 명령",
-    "cmd_do": "시작 전 명령",
-    "cmd_undo": "끝난 뒤 명령",
-    "cmd_detached": "따로 실행",
     "apps_kept": "파일에 없는 앱은 지우지 않고 그대로 둡니다.",
     "ignored": "불러오지 않는 항목: {keys}",
     "apply": "적용",
     "cancel": "취소",
     "applied": "백업을 적용했습니다.",
-    "apply_failed": "적용하지 못했습니다. 일부만 바뀌었을 수 있으니 화면을 다시 확인하세요."
+    "apply_failed": "적용하지 못했습니다. 일부만 바뀌었을 수 있으니 화면을 다시 확인하세요.",
+    "field_command": "이 PC에서 실행되는 명령",
+    "ignored_app": "불러오지 않는 앱 항목: {fields}"
   }
 }

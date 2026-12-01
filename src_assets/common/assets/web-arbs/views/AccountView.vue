@@ -303,15 +303,24 @@ async function changePassword(): Promise<void> {
                 <strong>
                   {{ a.name || t('common.unknown') }} · {{ t(`backup.app_${a.action}`) }}<template v-if="a.elevated"> · {{ t('backup.app_elevated') }}</template>
                 </strong>
-                <p v-if="!a.commands.length" class="muted">{{ t('backup.app_no_command') }}</p>
-                <p v-for="(c, j) in a.commands" :key="j" class="muted">
-                  {{ t(`backup.cmd_${c.label}`) }}: <code class="backup__cmd" data-backup-cmd>{{ c.text }}</code>
-                </p>
+                <p v-if="!a.fields.some((f) => f.command)" class="muted">{{ t('backup.app_no_command') }}</p>
+                <!-- H033 F1: every field that will be sent, word for word; commands marked. -->
+                <dl class="backup__fields" data-backup-fields>
+                  <template v-for="f in a.fields" :key="f.key">
+                    <dt :data-backup-field="f.key">
+                      <code class="backup__cmd">{{ f.key }}</code><template v-if="f.command"> · {{ t('backup.field_command') }}</template>
+                    </dt>
+                    <dd><code class="backup__cmd" :data-backup-cmd="f.command ? '' : undefined" :data-backup-value="f.key">{{ f.text }}</code></dd>
+                  </template>
+                </dl>
               </li>
             </ul>
             <small class="muted">{{ t('backup.apps_kept') }}</small>
           </template>
           <p v-if="pending.ignored.length" class="muted" data-backup-ignored>{{ t('backup.ignored', { keys: pending.ignored.join(', ') }) }}</p>
+          <p v-if="pending.ignoredAppFields.length" class="muted" data-backup-ignored-app>
+            {{ t('backup.ignored_app', { fields: pending.ignoredAppFields.join(', ') }) }}
+          </p>
           <div class="row">
             <button
               class="button button--primary"

@@ -841,20 +841,18 @@
     "col_before": "Now",
     "col_after": "After loading",
     "default_value": "(default)",
-    "apps_warning": "The commands of these apps run on this PC when ARBS-H starts the app. Do not apply if you do not know a command.",
+    "apps_warning": "The app fields below go in exactly as in the file. Values marked \"a command run on this PC\" are run on this PC when ARBS-H starts or ends the app. Do not apply if you do not know a command.",
     "app_add": "added",
     "app_update": "replaces the same app",
     "app_elevated": "runs as administrator",
     "app_no_command": "no command",
-    "cmd_cmd": "command",
-    "cmd_do": "before start",
-    "cmd_undo": "after end",
-    "cmd_detached": "separate",
     "apps_kept": "Apps that are not in the file are kept as they are.",
     "ignored": "Not loaded: {keys}",
     "apply": "Apply",
     "cancel": "Cancel",
     "applied": "The backup was applied.",
-    "apply_failed": "Could not apply. Some values may have changed; check the pages again."
+    "apply_failed": "Could not apply. Some values may have changed; check the pages again.",
+    "field_command": "a command run on this PC",
+    "ignored_app": "App fields not loaded: {fields}"
   }
 }

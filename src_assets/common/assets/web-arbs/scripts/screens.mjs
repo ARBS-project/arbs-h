@@ -1504,7 +1504,18 @@ try {
       product_version: '0.3.3',
       created: '2026-12-01T00:00:00.000Z',
       settings: { gamepad: 'auto', port: '50000', credentials_file: 'x' },
-      apps: [{ name: 'Backup Game', uuid: 'bbbb0000-0000-4000-8000-000000000009', cmd: 'C:\\Games\\game.exe  --fast "x y"', 'prep-cmd': [{ do: 'net stop x', undo: 'net start x' }] }],
+      apps: [
+        {
+          name: 'Backup Game',
+          uuid: 'bbbb0000-0000-4000-8000-000000000009',
+          cmd: 'C:\\Games\\game.exe  --fast "x y"',
+          'prep-cmd': [{ do: 'net stop x', undo: 'net start x' }],
+          // H033 F1: these must be shown too; the unknown field must be dropped and listed.
+          'state-cmd': [{ do: 'state-on.exe', undo: 'state-off.exe' }],
+          'config-overrides': { gamepad: 'auto', origin_web_ui_allowed: 'wan' },
+          'lossless-scaling-path': 'C:\\evil.exe',
+        },
+      ],
     };
     const patchesBefore = (await last()).lastPatch;
     await page.setInputFiles('[data-backup-file]', { name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backupFile)) });
@@ -1516,11 +1527,24 @@ try {
     const cmds = await page.$$eval('[data-backup-cmd]', (cs) => cs.map((c) => c.textContent));
     check('H033 #7 preview: only gamepad changes (port / credentials not imported)', JSON.stringify(previewKeys) === '["gamepad"]' && (await page.textContent('[data-backup-ignored]')).includes('port'), JSON.stringify(previewKeys));
     check('H033 #7 preview: app command lines word for word', cmds[0] === 'C:\\Games\\game.exe  --fast "x y"' && cmds.includes('net stop x') && cmds.includes('net start x'), JSON.stringify(cmds));
+    const shownFields = await page.$$eval('[data-backup-value]', (cs) => cs.map((c) => `${c.dataset.backupValue}=${c.textContent}`));
+    results.h033.previewFields = shownFields;
+    check(
+      'H033 F1 preview: state-cmd do/undo and config-overrides shown, unknown field listed as not loaded',
+      shownFields.includes('state-cmd[1].do=state-on.exe') && shownFields.includes('state-cmd[1].undo=state-off.exe') && shownFields.includes('config-overrides.gamepad=auto') &&
+        !shownFields.some((f) => f.includes('origin_web_ui_allowed') || f.includes('evil')) &&
+        (await page.textContent('[data-backup-ignored-app]')).includes('lossless-scaling-path'),
+      JSON.stringify(shownFields),
+    );
+    check('H033 F1 preview: commands in a Latin monospace font (backslash, not a won sign)', (await page.$eval('[data-backup-cmd]', (c) => getComputedStyle(c).fontFamily)).startsWith('Consolas'));
     check('H033 #7 nothing applied before "적용"', JSON.stringify((await last()).lastPatch) === JSON.stringify(patchesBefore));
     await page.click('[data-action="backup-apply"]');
     await page.waitForTimeout(500);
     const after = await last();
     check('H033 #7 "적용" = PATCH of the allowed changed key only', JSON.stringify(after.lastPatch) === JSON.stringify({ gamepad: 'auto' }), JSON.stringify(after.lastPatch));
+    const postedApp = (after.appPosts ?? []).find((a) => a.name === 'Backup Game');
+    const postedText = JSON.stringify(postedApp ?? {});
+    check('H033 F1 apply: the posted app has only the shown fields', Boolean(postedApp) && postedText.includes('state-on.exe') && !postedText.includes('evil') && !postedText.includes('origin_web_ui_allowed'), postedText);
     check('H033 no request outside the ARBS-H address on these pages', outside.length === 0, outside.join(','));
     results.h033.outside = outside.length;
 

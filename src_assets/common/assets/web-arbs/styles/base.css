@@ -636,8 +636,19 @@ input[type='range'] {
 
 /* 0.3.3 (H033 #7): app command lines in the backup preview, word for word */
 .backup__cmd {
+  /* Latin monospace first: Korean fonts draw the backslash as a won sign (H033 dev note 5). */
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
   white-space: pre-wrap;
   word-break: break-all;
+}
+.backup__fields {
+  display: grid;
+  grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr);
+  gap: 0.2rem 0.75rem;
+  margin: 0;
+}
+.backup__fields dd {
+  margin: 0;
 }
 
 /* overlays */

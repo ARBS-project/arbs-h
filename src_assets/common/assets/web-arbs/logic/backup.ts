@@ -67,10 +67,103 @@ export function normalizeValue(key: string, value: unknown): string | null {
   return null;
 }
 
-/** App fields the server adds itself (not part of a backup). */
-const APP_TRANSIENT = ['id', 'index', 'image-version', 'playnite-icon-version', 'remote-session'];
-
+// ---------------------------------------------------------------------------------------------
+// Apps (H033 verification F1): only the app fields below go into a backup and only they are sent back on import, and
+// every one of them is shown in the preview word for word. Command fields = everything ARBS-H runs for an app
+// (src/process.cpp: cmd, working-dir, prep-cmd do/undo, state-cmd do/undo, detached). config-overrides (per-app
+// sunshine.conf values while the app runs) is limited to the backup's allowed conf keys. Any other field of a file is
+// dropped and listed as "not imported".
+// ---------------------------------------------------------------------------------------------
 export type BackupApp = Record<string, unknown> & { name?: string; uuid?: string };
+
+/** Single-value app fields kept (string / number / boolean only). uuid matches the app on import. */
+export const APP_PLAIN_FIELDS = [
+  'uuid',
+  'name',
+  'cmd',
+  'working-dir',
+  'image-path',
+  'elevated',
+  'auto-detach',
+  'wait-all',
+  'exit-timeout',
+  'exclude-global-prep-cmd',
+  'exclude-global-state-cmd',
+  'terminate-on-pause',
+  'dualsense-haptics',
+] as const;
+/** Command lists: [{ do, undo, elevated }] (only these three keys are kept). */
+export const APP_STEP_FIELDS = ['prep-cmd', 'state-cmd'] as const;
+/** Fields whose value is a command ARBS-H runs on this PC. */
+export const APP_COMMAND_KEYS = ['cmd', 'working-dir', 'prep-cmd', 'state-cmd', 'detached'] as const;
+
+function scalar(value: unknown): boolean {
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
+}
+
+/** One app reduced to the allowed fields; `dropped` = field names of the input that are not kept. */
+export function sanitizeApp(app: Record<string, unknown>): { app: BackupApp; dropped: string[] } {
+  const out: BackupApp = {};
+  const dropped: string[] = [];
+  for (const [key, value] of Object.entries(app)) {
+    if ((APP_PLAIN_FIELDS as readonly string[]).includes(key) && scalar(value)) {
+      out[key] = value;
+    } else if ((APP_STEP_FIELDS as readonly string[]).includes(key) && Array.isArray(value)) {
+      out[key] = value
+        .filter((step) => step && typeof step === 'object' && !Array.isArray(step))
+        .map((step) => {
+          const s = step as Record<string, unknown>;
+          const kept: Record<string, unknown> = {};
+          if (typeof s.do === 'string') kept.do = s.do;
+          if (typeof s.undo === 'string') kept.undo = s.undo;
+          if (typeof s.elevated === 'boolean' || s.elevated === 'true' || s.elevated === 'false') kept.elevated = s.elevated === true || s.elevated === 'true';
+          return kept;
+        });
+    } else if (key === 'detached' && Array.isArray(value)) {
+      out[key] = value.filter((d) => typeof d === 'string');
+    } else if (key === 'config-overrides' && value && typeof value === 'object' && !Array.isArray(value)) {
+      const overrides: Record<string, string> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        const normalized = allowedKey(k) ? normalizeValue(k, v) : null;
+        if (normalized === null) dropped.push(`config-overrides.${k}`);
+        else overrides[k] = normalized;
+      }
+      if (Object.keys(overrides).length) out[key] = overrides;
+    } else {
+      dropped.push(key);
+    }
+  }
+  return { app: out, dropped };
+}
+
+export interface AppField {
+  key: string;  // 'cmd', 'prep-cmd[1].do', 'config-overrides.gamepad', ...
+  text: string;  // exactly what is sent
+  command: boolean;  // ARBS-H runs it
+}
+
+/** Every field the import sends for this app (uuid excepted, it only matches the app), in a stable order. */
+export function appFields(app: BackupApp): AppField[] {
+  const out: AppField[] = [];
+  const isCommand = (key: string) => (APP_COMMAND_KEYS as readonly string[]).includes(key);
+  for (const key of APP_PLAIN_FIELDS) {
+    if (key === 'uuid' || !(key in app)) continue;
+    out.push({ key, text: String(app[key]), command: isCommand(key) });
+  }
+  for (const key of APP_STEP_FIELDS) {
+    const steps = Array.isArray(app[key]) ? (app[key] as Record<string, unknown>[]) : [];
+    steps.forEach((step, i) => {
+      for (const part of ['do', 'undo', 'elevated'] as const) {
+        if (part in step) out.push({ key: `${key}[${i + 1}].${part}`, text: String(step[part]), command: part !== 'elevated' });
+      }
+    });
+  }
+  const detached = Array.isArray(app.detached) ? (app.detached as string[]) : [];
+  detached.forEach((d, i) => out.push({ key: `detached[${i + 1}]`, text: d, command: true }));
+  const overrides = (app['config-overrides'] ?? {}) as Record<string, string>;
+  for (const [k, v] of Object.entries(overrides)) out.push({ key: `config-overrides.${k}`, text: v, command: false });
+  return out;
+}
 
 export interface BackupFile {
   format: typeof BACKUP_FORMAT;
@@ -82,15 +175,9 @@ export interface BackupFile {
   apps?: BackupApp[];
 }
 
-/** Apps for a backup: user apps only (the server makes the input / monitor apps itself), without server fields. */
+/** Apps for a backup: user apps only (the server makes the input / monitor apps itself), allowed fields only. */
 export function backupApps(apps: Record<string, unknown>[]): BackupApp[] {
-  return apps
-    .filter((app) => !app['remote-session'])
-    .map((app) => {
-      const copy: BackupApp = {};
-      for (const [k, v] of Object.entries(app)) if (!APP_TRANSIENT.includes(k)) copy[k] = v;
-      return copy;
-    });
+  return apps.filter((app) => !app['remote-session']).map((app) => sanitizeApp(app).app);
 }
 
 /** Build the backup object from GET /api/config (raw strings) and, when asked, GET /api/apps. */
@@ -132,7 +219,10 @@ export interface ParsedBackup {
   settings: Record<string, string>;
   /** Keys in the file that are not imported (not allowed, or a value this key cannot take). */
   ignored: string[];
+  /** Apps exactly as they will be sent (allowed fields only). */
   apps: BackupApp[] | null;
+  /** App fields of the file that are not imported ("<app name>: <field>"). */
+  ignoredAppFields: string[];
 }
 
 export function parseBackup(text: string): ParsedBackup | { ok: false; error: ParseError } {
@@ -155,8 +245,16 @@ export function parseBackup(text: string): ParsedBackup | { ok: false; error: Pa
     else settings[key] = normalized;
   }
   let apps: BackupApp[] | null = null;
+  const ignoredAppFields: string[] = [];
   if (Array.isArray(file.apps)) {
-    apps = backupApps(file.apps.filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object' && !Array.isArray(a))));
+    apps = [];
+    for (const raw of file.apps) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw) || (raw as Record<string, unknown>)['remote-session']) continue;
+      const { app, dropped } = sanitizeApp(raw as Record<string, unknown>);
+      const label = typeof app.name === 'string' && app.name ? app.name : '?';
+      for (const field of dropped) ignoredAppFields.push(`${label}: ${field}`);
+      apps.push(app);
+    }
   }
   return {
     ok: true,
@@ -165,6 +263,7 @@ export function parseBackup(text: string): ParsedBackup | { ok: false; error: Pa
     settings,
     ignored,
     apps,
+    ignoredAppFields,
   };
 }
 
@@ -186,37 +285,12 @@ export function settingChanges(config: Record<string, unknown>, backup: ParsedBa
   return out;
 }
 
-export interface AppCommand {
-  label: 'cmd' | 'do' | 'undo' | 'detached';
-  text: string;  // exactly as in the file
-}
-
 export interface AppChange {
   name: string;
   action: 'add' | 'update';
-  commands: AppCommand[];
+  /** Every field that is sent, word for word (commands marked). */
+  fields: AppField[];
   elevated: boolean;
-}
-
-function rawText(value: unknown): string {
-  return typeof value === 'string' ? value : Array.isArray(value) ? value.map((v) => String(v)).join(' ') : value == null ? '' : JSON.stringify(value);
-}
-
-/** Every command an app would run, word for word, for the preview. */
-export function appCommands(app: BackupApp): AppCommand[] {
-  const out: AppCommand[] = [];
-  if (app.cmd !== undefined && rawText(app.cmd) !== '') out.push({ label: 'cmd', text: rawText(app.cmd) });
-  if (Array.isArray(app['prep-cmd'])) {
-    for (const step of app['prep-cmd'] as unknown[]) {
-      const s = (step && typeof step === 'object' ? step : {}) as Record<string, unknown>;
-      if (rawText(s.do) !== '') out.push({ label: 'do', text: rawText(s.do) });
-      if (rawText(s.undo) !== '') out.push({ label: 'undo', text: rawText(s.undo) });
-    }
-  }
-  if (Array.isArray(app.detached)) {
-    for (const d of app.detached as unknown[]) if (rawText(d) !== '') out.push({ label: 'detached', text: rawText(d) });
-  }
-  return out;
 }
 
 /** Apps in the file: added or replaced (matched by uuid). Apps not in the file are left as they are. */
@@ -225,7 +299,7 @@ export function appChanges(current: Record<string, unknown>[], apps: BackupApp[]
   return apps.map((app) => ({
     name: typeof app.name === 'string' ? app.name : '',
     action: typeof app.uuid === 'string' && uuids.has(app.uuid) ? 'update' : 'add',
-    commands: appCommands(app),
+    fields: appFields(app),
     elevated: app.elevated === true || app.elevated === 'true',
   }));
 }
