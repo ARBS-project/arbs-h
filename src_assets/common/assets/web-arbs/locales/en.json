@@ -853,6 +853,7 @@
     "applied": "The backup was applied.",
     "apply_failed": "Could not apply. Some values may have changed; check the pages again.",
     "field_command": "a command run on this PC",
-    "ignored_app": "App fields not loaded: {fields}"
+    "ignored_app": "App fields not loaded: {fields}",
+    "app_kept_fields": "These fields of the same app on this PC keep their current values (not changed): {fields}"
   }
 }

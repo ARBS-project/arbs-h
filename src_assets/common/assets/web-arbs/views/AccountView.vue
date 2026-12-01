@@ -17,6 +17,7 @@ import { appsFrom } from '@/logic/apps';
 import {
   appChanges,
   BACKUP_VERSION,
+  importAppPayload,
   backupFileName,
   importPatch,
   makeBackup,
@@ -134,8 +135,11 @@ async function applyBackup(): Promise<void> {
       const result = await apiPatch<PatchResult>('/api/config', body);
       if (result?.status === false) throw new Error('rejected');
     }
+    // EA-H033-R-03 (1): read the host's apps again right before sending, so an existing app keeps its current values
+    // for every field the file does not set (merged, not reset to the server default).
+    const current = pendingAppRecords.value.length ? appsFrom(await apiGet<unknown>('/api/apps')) : [];
     for (const app of pendingAppRecords.value) {
-      const saved = await apiPost<{ status?: boolean }>('/api/apps', { ...app, index: -1 });
+      const saved = await apiPost<{ status?: boolean }>('/api/apps', importAppPayload(app, current));
       if (saved?.status === false) throw new Error('rejected');
     }
     ui.say(t('backup.applied'));
@@ -313,6 +317,7 @@ async function changePassword(): Promise<void> {
                     <dd><code class="backup__cmd" :data-backup-cmd="f.command ? '' : undefined" :data-backup-value="f.key">{{ f.text }}</code></dd>
                   </template>
                 </dl>
+                <p v-if="a.kept.length" class="muted" data-backup-kept>{{ t('backup.app_kept_fields', { fields: a.kept.join(', ') }) }}</p>
               </li>
             </ul>
             <small class="muted">{{ t('backup.apps_kept') }}</small>

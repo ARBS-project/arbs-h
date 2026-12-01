@@ -12,6 +12,7 @@ import {
   appChanges,
   appFields,
   APP_COMMAND_KEYS,
+  importAppPayload,
   BACKUP_FORMAT,
   BACKUP_KEYS,
   BACKUP_VERSION,
@@ -323,8 +324,57 @@ test('F1: fields not shown are never sent; config-overrides only with the backup
   // the page sends exactly the parsed (allowed) record and shows every field and the ignored list
   const view = read('views/AccountView.vue');
   assert.match(view, /pendingAppRecords\.value = parsed\.apps;/);
-  assert.match(view, /apiPost<\{ status\?: boolean \}>\('\/api\/apps', \{ \.\.\.app, index: -1 \}\)/);
+  // new app = exactly the shown fields; same uuid = merged with the host's own values (R-03 test below)
+  assert.match(view, /apiPost<\{ status\?: boolean \}>\('\/api\/apps', importAppPayload\(app, current\)\)/);
+  assert.deepEqual(importAppPayload(app, []), { ...app, index: -1 });
   assert.match(view, /v-for="f in a\.fields"/);
   assert.match(view, /data-backup-ignored-app/);
   assert.match(read('styles/base.css'), /\.backup__cmd \{\n {2}\/\*[^*]*\*\/\n {2}font-family: Consolas/);
+});
+
+// ---------------------------------------------------------------- EA-H033-R-03 (1) / V-04 O1: merge with the existing app
+test('R-03 (1): same uuid keeps the host values the file does not set (allow-client-commands=false stays false)', () => {
+  const existing = {
+    uuid: 'c',
+    name: 'Game',
+    cmd: 'old.exe',
+    index: 3,
+    'image-version': 7,
+    'allow-client-commands': false,
+    'virtual-display': true,
+    'steam-id': '123',
+    'config-overrides': { origin_web_ui_allowed: 'lan', gamepad: 'x360' },
+  };
+  const parsed = parseBackup(JSON.stringify({
+    format: BACKUP_FORMAT,
+    version: 1,
+    settings: {},
+    apps: [{ uuid: 'c', name: 'Game', cmd: 'new.exe', 'allow-client-commands': true, 'config-overrides': { gamepad: 'auto' } }],
+  }));
+  if (!parsed.ok) throw new Error('parse');
+  const body = importAppPayload(parsed.apps![0], [existing, { uuid: 'other', name: 'Other' }]);
+  assert.equal(body['allow-client-commands'], false, 'outside the allow list: the file cannot turn it on, the host value stays');
+  assert.equal(body['virtual-display'], true);
+  assert.equal(body['steam-id'], '123');
+  assert.equal(body.cmd, 'new.exe', 'shown field from the file');
+  assert.deepEqual(body['config-overrides'], { origin_web_ui_allowed: 'lan', gamepad: 'auto' });
+  assert.equal(body.index, -1);
+  assert.equal('image-version' in body, false);
+  const change = appChanges([existing], parsed.apps!)[0];
+  assert.equal(change.action, 'update');
+  assert.deepEqual(change.kept.sort(), ['allow-client-commands', 'config-overrides.origin_web_ui_allowed', 'steam-id', 'virtual-display']);
+  // every sent key is either shown from the file or listed as kept with its current value
+  const shown = new Set(appFields(parsed.apps![0]).map((f) => f.key.replace(/\[.*$/, '').replace(/^config-overrides\..*/, 'config-overrides')));
+  for (const key of Object.keys(body)) {
+    if (key === 'uuid' || key === 'index') continue;
+    assert.ok(shown.has(key) || change.kept.includes(key) || key === 'config-overrides', key);
+    if (!shown.has(key)) assert.deepEqual(body[key], (existing as Record<string, unknown>)[key], `${key} unchanged`);
+  }
+  // a new app (no matching uuid) is sent exactly as shown
+  const fresh = importAppPayload({ uuid: 'new', name: 'New', cmd: 'n.exe' }, [existing]);
+  assert.deepEqual(fresh, { uuid: 'new', name: 'New', cmd: 'n.exe', index: -1 });
+  assert.deepEqual(appChanges([existing], [{ uuid: 'new', name: 'New' }])[0].kept, []);
+  const view = read('views/AccountView.vue');
+  assert.match(view, /importAppPayload\(app, current\)/);
+  assert.match(view, /data-backup-kept/);
 });

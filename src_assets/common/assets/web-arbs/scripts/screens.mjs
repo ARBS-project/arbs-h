@@ -1515,6 +1515,8 @@ try {
           'config-overrides': { gamepad: 'auto', origin_web_ui_allowed: 'wan' },
           'lossless-scaling-path': 'C:\\evil.exe',
         },
+        // EA-H033-R-03 (1): an app that already exists (same uuid): fields the file does not set keep the host values.
+        { name: 'Elden Ring', uuid: 'aaaa1111-0000-4000-8000-000000000002', cmd: 'steam://rungameid/1245620 -x' },
       ],
     };
     const patchesBefore = (await last()).lastPatch;
@@ -1538,11 +1540,19 @@ try {
     );
     check('H033 F1 preview: commands in a Latin monospace font (backslash, not a won sign)', (await page.$eval('[data-backup-cmd]', (c) => getComputedStyle(c).fontFamily)).startsWith('Consolas'));
     check('H033 #7 nothing applied before "적용"', JSON.stringify((await last()).lastPatch) === JSON.stringify(patchesBefore));
+    const kept = await page.$$eval('[data-backup-kept]', (ps) => ps.map((p) => p.textContent));
     await page.click('[data-action="backup-apply"]');
     await page.waitForTimeout(500);
     const after = await last();
     check('H033 #7 "적용" = PATCH of the allowed changed key only', JSON.stringify(after.lastPatch) === JSON.stringify({ gamepad: 'auto' }), JSON.stringify(after.lastPatch));
+    results.h033.kept = kept;
     const postedApp = (after.appPosts ?? []).find((a) => a.name === 'Backup Game');
+    const postedExisting = (after.appPosts ?? []).find((a) => a.uuid === 'aaaa1111-0000-4000-8000-000000000002');
+    check(
+      'H033 R-03 (1): same uuid -> host values kept (steam-id, dualsense-haptics) and listed as unchanged',
+      kept.some((k) => k.includes('steam-id') && k.includes('dualsense-haptics')) && postedExisting?.['steam-id'] === '1245620' && postedExisting?.['dualsense-haptics'] === true && postedExisting?.cmd === 'steam://rungameid/1245620 -x',
+      JSON.stringify({ kept, postedExisting }),
+    );
     const postedText = JSON.stringify(postedApp ?? {});
     check('H033 F1 apply: the posted app has only the shown fields', Boolean(postedApp) && postedText.includes('state-on.exe') && !postedText.includes('evil') && !postedText.includes('origin_web_ui_allowed'), postedText);
     check('H033 no request outside the ARBS-H address on these pages', outside.length === 0, outside.join(','));

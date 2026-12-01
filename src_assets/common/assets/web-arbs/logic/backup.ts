@@ -288,20 +288,71 @@ export function settingChanges(config: Record<string, unknown>, backup: ParsedBa
 export interface AppChange {
   name: string;
   action: 'add' | 'update';
-  /** Every field that is sent, word for word (commands marked). */
+  /** Every field the file sets, word for word (commands marked). */
   fields: AppField[];
+  /**
+   * EA-H033-R-03 (1): same uuid already on this host -> the fields the file does not set keep the host's current value
+   * (sent back unchanged, e.g. allow-client-commands). Their names, for the preview.
+   */
+  kept: string[];
   elevated: boolean;
 }
 
-/** Apps in the file: added or replaced (matched by uuid). Apps not in the file are left as they are. */
+/** Fields the server adds itself (never sent back). Same list as logic/apps.ts savePayload. */
+const APP_SERVER_FIELDS = ['id', 'index', 'image-version', 'playnite-icon-version', 'remote-session'];
+
+function findApp(current: Record<string, unknown>[], uuid: unknown): Record<string, unknown> | null {
+  if (typeof uuid !== 'string' || !uuid) return null;
+  return current.find((a) => a.uuid === uuid) ?? null;
+}
+
+/** Names of the host's current values that stay as they are (not set by the file). */
+export function keptFields(existing: Record<string, unknown> | null, app: BackupApp): string[] {
+  if (!existing) return [];
+  const out: string[] = [];
+  for (const key of Object.keys(existing)) {
+    if (key === 'uuid' || APP_SERVER_FIELDS.includes(key)) continue;
+    if (key === 'config-overrides' && existing[key] && typeof existing[key] === 'object' && !Array.isArray(existing[key])) {
+      const fromFile = (app['config-overrides'] ?? {}) as Record<string, unknown>;
+      for (const k of Object.keys(existing[key] as object)) if (!(k in fromFile)) out.push(`config-overrides.${k}`);
+      continue;
+    }
+    if (!(key in app)) out.push(key);
+  }
+  return out;
+}
+
+/**
+ * POST /api/apps body for one app of the file. A new app (no matching uuid) = exactly the shown fields. An app that
+ * already exists (same uuid) = the host's current record (server-made fields removed, like the app editor does) with
+ * the file's fields on top, so fields outside the allow list keep their current value instead of the server default.
+ * config-overrides is merged key by key the same way.
+ */
+export function importAppPayload(app: BackupApp, current: Record<string, unknown>[]): Record<string, unknown> {
+  const existing = findApp(current, app.uuid);
+  if (!existing) return { ...app, index: -1 };
+  const base: Record<string, unknown> = structuredClone(existing);
+  for (const field of APP_SERVER_FIELDS) delete base[field];
+  const merged: Record<string, unknown> = { ...base, ...app, index: -1 };
+  const oldOverrides = base['config-overrides'];
+  if (app['config-overrides'] && oldOverrides && typeof oldOverrides === 'object' && !Array.isArray(oldOverrides)) {
+    merged['config-overrides'] = { ...(oldOverrides as object), ...(app['config-overrides'] as object) };
+  }
+  return merged;
+}
+
+/** Apps in the file: added or updated (matched by uuid). Apps not in the file are left as they are. */
 export function appChanges(current: Record<string, unknown>[], apps: BackupApp[]): AppChange[] {
-  const uuids = new Set(current.map((a) => (typeof a.uuid === 'string' ? a.uuid : '')).filter(Boolean));
-  return apps.map((app) => ({
-    name: typeof app.name === 'string' ? app.name : '',
-    action: typeof app.uuid === 'string' && uuids.has(app.uuid) ? 'update' : 'add',
-    fields: appFields(app),
-    elevated: app.elevated === true || app.elevated === 'true',
-  }));
+  return apps.map((app) => {
+    const existing = findApp(current, app.uuid);
+    return {
+      name: typeof app.name === 'string' ? app.name : '',
+      action: existing ? 'update' : 'add',
+      fields: appFields(app),
+      kept: keptFields(existing, app),
+      elevated: app.elevated === true || app.elevated === 'true',
+    };
+  });
 }
 
 /** PATCH /api/config body: only the changed, allowed keys. */

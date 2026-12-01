@@ -853,6 +853,7 @@
     "applied": "백업을 적용했습니다.",
     "apply_failed": "적용하지 못했습니다. 일부만 바뀌었을 수 있으니 화면을 다시 확인하세요.",
     "field_command": "이 PC에서 실행되는 명령",
-    "ignored_app": "불러오지 않는 앱 항목: {fields}"
+    "ignored_app": "불러오지 않는 앱 항목: {fields}",
+    "app_kept_fields": "이 PC에 있는 같은 앱의 다음 항목은 지금 값 그대로 유지됩니다(바뀌지 않음): {fields}"
   }
 }
