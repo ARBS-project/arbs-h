@@ -288,7 +288,7 @@ Invoke-Case 'migrate-ok' {
   foreach ($f in @('sunshine.conf', 'apps.json', 'sunshine_state.json', 'vibeshine_state.json', 'credentials\cacert.pem', 'sunshine.conf.from-vibepollo')) { Ok (Test-Path -LiteralPath (Join-Path $cfg $f)) "migrated $f" }
   Ok (-not (Test-Path -LiteralPath (Join-Path $cfg 'sunshine.log'))) 'logs not migrated'
   Ok (-not (Test-Path -LiteralPath (Join-Path $app 'config.migrating'))) 'temp folder gone'
-  Eq ([IO.File]::ReadAllText((Join-Path $cfg 'sunshine.conf'))) ("locale = ko`r`nsunshine_name = HOST`r`n# arbs-h migrate (old Vibepollo path): file_apps = C:\Vibepollo\config\apps.json`r`ngamepad = usbip_ds5`r`ndd_use_sunshine_virtual_display_driver = disabled`r`nupdate_check_interval = 86400`r`nnotify_pre_releases = false`r`n") 'conf repaired, CRLF kept'
+  Eq ([IO.File]::ReadAllText((Join-Path $cfg 'sunshine.conf'))) ("locale = ko`r`nsunshine_name = HOST`r`n# arbs-h migrate (old Vibepollo path): file_apps = C:\Vibepollo\config\apps.json`r`ngamepad = arbs_auto`r`ndd_use_sunshine_virtual_display_driver = disabled`r`nupdate_check_interval = 86400`r`nnotify_pre_releases = false`r`n") 'conf repaired, CRLF kept'
   Eq ([IO.File]::ReadAllText((Join-Path $cfg 'sunshine.conf.from-vibepollo'))) ([IO.File]::ReadAllText((Join-Path $vib 'sunshine.conf'))) 'original conf kept beside'
   Eq (Get-TreeHash (Split-Path -Parent $vib)) $before 'Vibepollo folder unchanged (content and time)'
   Eq (Mutations) @(
@@ -325,8 +325,8 @@ Invoke-Case 'migrate-existing-config' {
   Eq @(Mutations).Count 0 'existing config: no copy'
 }
 Invoke-Case 'conf-repair' {
-  Eq (Repair-ConfText "gamepad = ds4`nupdate_check_interval = 0`n# dd_use_sunshine_virtual_display_driver comment`n") "gamepad = usbip_ds5`nupdate_check_interval = 0`n# dd_use_sunshine_virtual_display_driver comment`ndd_use_sunshine_virtual_display_driver = disabled`nnotify_pre_releases = false`n" 'LF kept, gamepad fixed, user interval kept'
-  Eq (Repair-ConfText '') "gamepad = usbip_ds5`ndd_use_sunshine_virtual_display_driver = disabled`nupdate_check_interval = 86400`nnotify_pre_releases = false`n" 'empty conf'
+  Eq (Repair-ConfText "gamepad = ds4`nupdate_check_interval = 0`n# dd_use_sunshine_virtual_display_driver comment`n") "gamepad = arbs_auto`nupdate_check_interval = 0`n# dd_use_sunshine_virtual_display_driver comment`ndd_use_sunshine_virtual_display_driver = disabled`nnotify_pre_releases = false`n" 'LF kept, gamepad fixed, user interval kept'
+  Eq (Repair-ConfText '') "gamepad = arbs_auto`ndd_use_sunshine_virtual_display_driver = disabled`nupdate_check_interval = 86400`nnotify_pre_releases = false`n" 'empty conf'
 }
 Invoke-Case 'ensure-config' {
   New-Item -ItemType Directory -Path (Join-Path $app 'config-template') -Force | Out-Null
@@ -357,6 +357,92 @@ Invoke-Case 'drivers-missing-checked' {
     "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$app\drivers\usbip-win2\install.ps1`" -InstallerBestEffort",
     "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$app\drivers\sudovda\install.ps1`" -InstallerBestEffort") 'driver installer commands'
 }
+# ---------------- PAD1 (0.3.5, EA-PAD1-R-03): bundled ViGEmBus 1.22.0 ----------------
+Invoke-Case 'vigem-present-version-only' {
+  $S.Services['ViGEmBus'] = @{ Start = 3; Delayed = $false; State = 'RUNNING'; Bin = 'System32\drivers\ViGEmBus.sys'; StopWorks = $true }
+  $InstallVigem = $true
+  $script:VigemVerifier = { param($Path) throw 'verifier must not run when ViGEmBus is present' }
+  Eq (Invoke-Drivers) 0 'vigem present rc'
+  Eq @(Mutations).Count 0 'vigem present: nothing installed'
+  Ok ($script:Result['vigembus'] -like 'present version=*') 'vigem present: skipped, version recorded'
+}
+Invoke-Case 'vigem-missing-unchecked' {
+  Eq (Invoke-Drivers) 0 'vigem missing unchecked rc'
+  Eq @(Mutations).Count 0 'vigem missing, not selected: nothing installed'
+  Eq $script:Result['vigembus'] 'missing' 'vigem missing'
+}
+Invoke-Case 'vigem-missing-checked-installs-the-checked-file' {
+  $InstallVigem = $true
+  $script:VigemChecked = @()
+  $script:VigemVerifier = { param($Path) $script:VigemChecked += $Path; '' }
+  $script:LogFile = Join-Path $root 'drivers.log'
+  Eq (Invoke-Drivers) 0 'vigem install rc'
+  $exe = Join-Path $app 'drivers\vigembus\ViGEmBus_1.22.0_x64_x86_arm64.exe'
+  Eq @($script:VigemChecked) @($exe) 'the bundled file is checked right before it runs'
+  Eq (Mutations) @("$exe /exenoui /qn /norestart") 'silent ViGEmBus install command (winget silent switches)'
+  Eq $script:Result['vigembus'] 'installed 1.22.0' 'vigem installed'
+  Ok ((Get-Content -LiteralPath $script:LogFile -Raw) -match 'vigembus: ViGEmBus 1\.22\.0 installer checked \(sha256 89220A78') 'install log records version, SHA-256 and signer'
+}
+Invoke-Case 'vigem-reboot-required' {
+  $InstallVigem = $true
+  $script:VigemVerifier = { param($Path) '' }
+  $S.Exits['ViGEmBus_1\.22\.0_x64_x86_arm64\.exe /exenoui'] = 3010
+  Eq (Invoke-Drivers) 0 'vigem 3010 rc'
+  Eq $script:Result['vigembus'] 'installed 1.22.0 reboot-required' 'vigem 3010 = installed, reboot required'
+}
+Invoke-Case 'vigem-install-failed-never-fails-arbs-h' {
+  $InstallVigem = $true
+  $script:VigemVerifier = { param($Path) '' }
+  $S.Exits['ViGEmBus_1\.22\.0_x64_x86_arm64\.exe /exenoui'] = 1603
+  Eq (Invoke-Drivers) 0 'vigem failure: drivers rc stays 0'
+  Eq $script:Result['vigembus'] 'install-failed exit=1603' 'vigem failure recorded'
+}
+Invoke-Case 'vigem-wrong-file-is-refused' {
+  $InstallVigem = $true
+  $script:VigemVerifier = { param($Path) 'sha256-mismatch 00' }
+  Eq (Invoke-Drivers) 0 'vigem refused: drivers rc stays 0'
+  Eq @(Mutations).Count 0 'vigem refused: the file is not run'
+  Eq $script:Result['vigembus'] 'install-refused sha256-mismatch 00' 'vigem refusal recorded'
+}
+Invoke-Case 'vigem-real-file-check' {
+  # The real check (no verifier injected): missing file, wrong size, and a same-size file with another hash.
+  $exe = Join-Path $app 'drivers\vigembus\ViGEmBus_1.22.0_x64_x86_arm64.exe'
+  Eq (Test-VigemInstallerFile $exe) 'missing' 'no bundled file = missing'
+  New-Item -ItemType Directory -Path (Split-Path -Parent $exe) -Force | Out-Null
+  [IO.File]::WriteAllBytes($exe, [byte[]](1, 2, 3))
+  Eq (Test-VigemInstallerFile $exe) 'size-mismatch 3' 'wrong size refused'
+  [IO.File]::WriteAllBytes($exe, (New-Object byte[] 6278576))
+  Ok ((Test-VigemInstallerFile $exe) -like 'sha256-mismatch *') 'same size, other content refused'
+  $InstallVigem = $true
+  Eq (Invoke-Drivers) 0 'unchecked file: drivers rc 0'
+  Ok ($script:Result['vigembus'] -like 'install-refused sha256-mismatch *') 'unchecked file never runs'
+  Eq @(Mutations).Count 0 'unchecked file: nothing run'
+  Eq $script:VigemInstallerSha256 '89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A' 'pinned SHA-256 (GitHub v1.22.0 asset = winget manifest)'
+  Eq $script:VigemSignerThumbprint '1F431092EC96A80B41AB5317F53AC02EA6F9B89B' 'pinned signer thumbprint'
+  Eq $script:VigemSignerName 'Nefarius Software Solutions e.U.' 'pinned signer name'
+}
+Invoke-Case 'vigem-post-install-failure-keeps-arbs-h-running' {
+  New-Item -ItemType Directory -Path (Join-Path $app 'config-template') -Force | Out-Null
+  [IO.File]::WriteAllText((Join-Path $app 'config-template\sunshine.conf'), "locale = ko`r`ngamepad = arbs_auto`r`n")
+  $S.Services.Remove('ApolloService')
+  $InstallVigem = $true
+  $script:VigemVerifier = { param($Path) '' }
+  $S.Exits['ViGEmBus_1\.22\.0_x64_x86_arm64\.exe /exenoui'] = 1603
+  Eq (Invoke-PostInstall) 0 'vigem failure: post-install rc 0'
+  Eq $script:Result['vigembus'] 'install-failed exit=1603' 'vigem failure in the result file'
+  Eq $script:Result['start'] 'auto-started' 'ARBS-H still started'
+  Ok ([IO.File]::ReadAllText((Join-Path $app 'config\sunshine.conf')) -match '(?m)^gamepad = arbs_auto') 'new install: gamepad = arbs_auto from the template'
+}
+Invoke-Case 'vigem-never-removed-on-uninstall' {
+  $S.Services['ARBSHService'] = @{ Start = 2; Delayed = $false; State = 'RUNNING'; Bin = 'x'; StopWorks = $true }
+  New-Item -ItemType Directory -Path (Join-Path $app 'config') -Force | Out-Null
+  [IO.File]::WriteAllText((Join-Path $app 'config\sunshine.conf'), 'cfg')
+  $S.Services['ViGEmBus'] = @{ Start = 3; Delayed = $false; State = 'RUNNING'; Bin = 'System32\drivers\ViGEmBus.sys'; StopWorks = $true }
+  [void](Invoke-Uninstall)
+  Ok ($S.Services.ContainsKey('ViGEmBus')) 'ViGEmBus service kept'
+  Ok (-not ((Mutations) -match '(?i)vigem|pnputil\.exe /(delete|remove)|msiexec')) 'no ViGEmBus removal command'
+}
+
 Invoke-Case 'service-create' {
   Eq (Invoke-Service) 0 'service create rc'
   Eq (Mutations) @(
@@ -451,7 +537,7 @@ Invoke-Case 'post-install-first' {
   Eq $script:Result['start'] 'auto-started' 'first install: started'
   Eq $script:Result['credentials-acl'] 'ok' 'first install: migrated credentials already private'
   Eq $S.Services.ARBSHService.Start 2 'ARBSHService auto'; Eq $S.Services.ARBSHService.State 'RUNNING' 'ARBSHService running'
-  Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.4' 'version file'
+  Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.5' 'version file'
   Ok (-not ([IO.File]::ReadAllText((Join-Path $app 'config\sunshine.conf')) -match '(?m)^\s*port\s*=')) 'first install with migrate: no port line written (NET2)'
   Ok (-not ((Mutations) -match '^sc\.exe (delete|start) ApolloService|delete rule name="Vibepollo|VibepolloDisplayRestore|^pnputil\.exe /(delete|remove)')) 'Vibepollo service/rules/task/drivers never deleted'
 }
@@ -752,7 +838,7 @@ Invoke-Case 'h9-upgrade-from-0.1.1' {
   Eq (Invoke-Prepare) 0 'H9 upgrade prepare rc'
   Ok ($script:Result['prepare'] -match '^backup config-0\.1\.1-') 'H9 upgrade backup names the old version'
   Eq (Invoke-PostInstall) 0 'H9 upgrade post-install rc'
-  Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.4' 'H9 upgrade version file'
+  Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.5' 'H9 upgrade version file'
 }
 Invoke-Case 'h10-unreadable-path' {
   Initialize-FakeInstall
@@ -1169,7 +1255,7 @@ Invoke-Case 'p11-reason-one-line' {
 }
 
 # ---------------- H013: update, reinstall and uninstall of 0.1.3 (V1-V3; V4 is in l8 + T6) ----------------
-Invoke-Case 'v1-update-0.1.2-to-0.3.4' {
+Invoke-Case 'v1-update-0.1.2-to-0.3.5' {
   Initialize-FakeInstall
   [void]$S.Procs.Add((New-FakeProc 2201 'sunshine.exe' "$app\sunshine.exe"))
   Eq (Invoke-Prepare) 0 'V1 prepare rc'
@@ -1178,7 +1264,7 @@ Invoke-Case 'v1-update-0.1.2-to-0.3.4' {
   Ok ($script:Result['prepare'] -match '^backup config-0\.1\.2-') 'V1 backup names 0.1.2'
   $PrevStart = $script:Result['service-start-before']; $PrevState = $script:Result['service-before']
   Eq (Invoke-PostInstall) 0 'V1 post-install rc'
-  Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.4' 'V1 version file 0.3.4'
+  Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.5' 'V1 version file 0.3.5'
   Eq $script:Result['start'] 'auto-started' 'V1 auto-started'
   Ok (-not $script:Result.Contains('service-restore')) 'V1 no restore on success'
 }
@@ -1209,7 +1295,7 @@ Invoke-Case 'v3-uninstall-0.1.3-remove' {
 # The default web screen is the server setting arbs_webui_default (arbs/classic/v2). The installer never writes it:
 # an existing sunshine.conf is kept byte for byte, a missing key means the server default (arbs).
 $script:ConfUi1b = "locale = ko`r`ngamepad = usbip_ds5`r`nupdate_check_interval = 86400`r`nnotify_pre_releases = false`r`n"
-Invoke-Case 'w1-update-0.1.3-to-0.3.4' {
+Invoke-Case 'w1-update-0.1.3-to-0.3.5' {
   Initialize-FakeInstall
   [IO.File]::WriteAllText((Join-Path $app 'arbs-h-version.txt'), '0.1.3')
   $conf = Join-Path $app 'config\sunshine.conf'
@@ -1221,7 +1307,7 @@ Invoke-Case 'w1-update-0.1.3-to-0.3.4' {
   $PrevStart = $script:Result['service-start-before']; $PrevState = $script:Result['service-before']
   Eq (Invoke-PostInstall) 0 'W1 post-install rc'
   Eq $script:Result['config'] 'kept' 'W1 config kept'
-  Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.4' 'W1 version file 0.3.4'
+  Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.5' 'W1 version file 0.3.5'
   Eq (Get-FileHash -LiteralPath $conf -Algorithm SHA256).Hash $before 'W1 sunshine.conf bytes unchanged'
   Ok (-not ([IO.File]::ReadAllText($conf)).Contains('arbs_webui_default')) 'W1 no arbs_webui_default written (server default arbs)'
   Eq $script:Result['start'] 'auto-started' 'W1 auto-started'
@@ -1257,7 +1343,7 @@ Invoke-Case 'w3-new-install-template-no-webui-key' {
 # ---------------- H021: update 0.2.0 -> 0.2.1 (web assets and version only) keeps the configuration ----------------
 # The ARBS WebUI 0.2.1 hides some gamepad types and the "enabled" trigger status in its lists, but values that are
 # already set stay as they are: the installer keeps sunshine.conf byte for byte and writes no key.
-Invoke-Case 'w4-update-0.2.0-to-0.3.4' {
+Invoke-Case 'w4-update-0.2.0-to-0.3.5' {
   Initialize-FakeInstall
   [IO.File]::WriteAllText((Join-Path $app 'arbs-h-version.txt'), '0.2.0')
   $conf = Join-Path $app 'config\sunshine.conf'
@@ -1270,7 +1356,7 @@ Invoke-Case 'w4-update-0.2.0-to-0.3.4' {
   $PrevStart = $script:Result['service-start-before']; $PrevState = $script:Result['service-before']
   Eq (Invoke-PostInstall) 0 'W4 post-install rc'
   Eq $script:Result['config'] 'kept' 'W4 config kept'
-  Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.4' 'W4 version file 0.3.4'
+  Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.5' 'W4 version file 0.3.5'
   Eq (Get-FileHash -LiteralPath $conf -Algorithm SHA256).Hash $before 'W4 sunshine.conf bytes unchanged (hidden values kept)'
   Eq $script:Result['start'] 'auto-started' 'W4 auto-started'
 }
@@ -1283,7 +1369,7 @@ foreach ($c in @(
     @{ N = 'ttl-set'; Extra = "session_history_ttl_days = 0`r`n"; Pid = 2601 },
     @{ N = 'ttl-missing'; Extra = ''; Pid = 2602 })) {
   $global:W5 = $c
-  Invoke-Case "w5-update-0.2.1-to-0.3.4-$($c.N)" {
+  Invoke-Case "w5-update-0.2.1-to-0.3.5-$($c.N)" {
     $c = $global:W5
     Initialize-FakeInstall
     [IO.File]::WriteAllText((Join-Path $app 'arbs-h-version.txt'), '0.2.1')
@@ -1296,7 +1382,7 @@ foreach ($c in @(
     $PrevStart = $script:Result['service-start-before']; $PrevState = $script:Result['service-before']
     Eq (Invoke-PostInstall) 0 "W5 $($c.N) post-install rc"
     Eq $script:Result['config'] 'kept' "W5 $($c.N) config kept"
-    Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.4' "W5 $($c.N) version file 0.3.4"
+    Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.5' "W5 $($c.N) version file 0.3.5"
     Eq (Get-FileHash -LiteralPath $conf -Algorithm SHA256).Hash $before "W5 $($c.N) sunshine.conf bytes unchanged"
     $ttl = @([IO.File]::ReadAllLines($conf) | Where-Object { $_ -match '^\s*session_history_ttl_days\s*=' })
     if ($c.Extra) {
@@ -1408,7 +1494,7 @@ foreach ($c in @(
     @{ N = 'port-custom'; Extra = "port = 46100`r`n"; Pid = 2702; Port = 46100 },
     @{ N = 'port-missing'; Extra = ''; Pid = 2703; Port = 47989 })) {
   $global:N8 = $c
-  Invoke-Case "n8-update-0.2.2-to-0.3.4-$($c.N)" {
+  Invoke-Case "n8-update-0.2.2-to-0.3.5-$($c.N)" {
     $c = $global:N8
     Initialize-FakeInstall
     [IO.File]::WriteAllText((Join-Path $app 'arbs-h-version.txt'), '0.2.2')
@@ -1422,7 +1508,7 @@ foreach ($c in @(
     $PrevStart = $script:Result['service-start-before']; $PrevState = $script:Result['service-before']
     Eq (Invoke-PostInstall) 0 "N8 $($c.N) post-install rc"
     Eq $script:Result['config'] 'kept' "N8 $($c.N) config kept"
-    Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.4' "N8 $($c.N) version file 0.3.4"
+    Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.5' "N8 $($c.N) version file 0.3.5"
     Eq (Get-FileHash -LiteralPath $conf -Algorithm SHA256).Hash $before "N8 $($c.N) sunshine.conf bytes unchanged"
     Eq @([IO.File]::ReadAllLines($conf) | Where-Object { $_ -match '^\s*port\s*=' }).Count $lines "N8 $($c.N) no port line added"
     Eq (Get-ConfiguredPort) $c.Port "N8 $($c.N) ports checked for $($c.Port)"
@@ -1436,7 +1522,7 @@ foreach ($c in @(
     @{ N = 'port-custom'; Extra = "port = 46100`r`nupnp = enabled`r`nenable_pairing = disabled`r`n"; Pid = 3102; Port = 46100 },
     @{ N = 'port-missing'; Extra = ''; Pid = 3103; Port = 47989 })) {
   $global:H31 = $c
-  Invoke-Case "h31-update-0.3.0-to-0.3.4-$($c.N)" {
+  Invoke-Case "h31-update-0.3.0-to-0.3.5-$($c.N)" {
     $c = $global:H31
     Initialize-FakeInstall
     [IO.File]::WriteAllText((Join-Path $app 'arbs-h-version.txt'), '0.3.0')
@@ -1449,7 +1535,7 @@ foreach ($c in @(
     $PrevStart = $script:Result['service-start-before']; $PrevState = $script:Result['service-before']
     Eq (Invoke-PostInstall) 0 "H31 $($c.N) post-install rc"
     Eq $script:Result['config'] 'kept' "H31 $($c.N) config kept"
-    Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.4' "H31 $($c.N) version file 0.3.4"
+    Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.5' "H31 $($c.N) version file 0.3.5"
     Eq (Get-FileHash -LiteralPath $conf -Algorithm SHA256).Hash $before "H31 $($c.N) sunshine.conf bytes unchanged"
     Eq (Get-ConfiguredPort) $c.Port "H31 $($c.N) ports checked for $($c.Port)"
     Eq $script:Result['start'] 'auto-started' "H31 $($c.N) auto-started"
@@ -1464,7 +1550,7 @@ foreach ($c in @(
     @{ N = 'port-missing'; Extra = ''; Pid = 3203; Port = 47989 },
     @{ N = 'update-check-off'; Extra = "port = 45989`r`narbs_webui_update_check = disabled`r`n"; Pid = 3204; Port = 45989 })) {
   $global:H32 = $c
-  Invoke-Case "h32-update-0.3.1-to-0.3.4-$($c.N)" {
+  Invoke-Case "h32-update-0.3.1-to-0.3.5-$($c.N)" {
     $c = $global:H32
     Initialize-FakeInstall
     [IO.File]::WriteAllText((Join-Path $app 'arbs-h-version.txt'), '0.3.1')
@@ -1477,7 +1563,7 @@ foreach ($c in @(
     $PrevStart = $script:Result['service-start-before']; $PrevState = $script:Result['service-before']
     Eq (Invoke-PostInstall) 0 "H32 $($c.N) post-install rc"
     Eq $script:Result['config'] 'kept' "H32 $($c.N) config kept"
-    Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.4' "H32 $($c.N) version file 0.3.4"
+    Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.5' "H32 $($c.N) version file 0.3.5"
     Eq (Get-FileHash -LiteralPath $conf -Algorithm SHA256).Hash $before "H32 $($c.N) sunshine.conf bytes unchanged"
     Eq (Get-ConfiguredPort) $c.Port "H32 $($c.N) ports checked for $($c.Port)"
     Eq $script:Result['start'] 'auto-started' "H32 $($c.N) auto-started"
@@ -1492,7 +1578,7 @@ foreach ($c in @(
     @{ N = 'port-missing'; Extra = ''; Pid = 3303; Port = 47989 },
     @{ N = 'update-check-off'; Extra = "port = 45989`r`narbs_webui_update_check = disabled`r`n"; Pid = 3304; Port = 45989 })) {
   $global:H33 = $c
-  Invoke-Case "h33-update-0.3.2-to-0.3.4-$($c.N)" {
+  Invoke-Case "h33-update-0.3.2-to-0.3.5-$($c.N)" {
     $c = $global:H33
     Initialize-FakeInstall
     [IO.File]::WriteAllText((Join-Path $app 'arbs-h-version.txt'), '0.3.2')
@@ -1505,7 +1591,7 @@ foreach ($c in @(
     $PrevStart = $script:Result['service-start-before']; $PrevState = $script:Result['service-before']
     Eq (Invoke-PostInstall) 0 "H33 $($c.N) post-install rc"
     Eq $script:Result['config'] 'kept' "H33 $($c.N) config kept"
-    Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.4' "H33 $($c.N) version file 0.3.4"
+    Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.5' "H33 $($c.N) version file 0.3.5"
     Eq (Get-FileHash -LiteralPath $conf -Algorithm SHA256).Hash $before "H33 $($c.N) sunshine.conf bytes unchanged"
     Eq (Get-ConfiguredPort) $c.Port "H33 $($c.N) ports checked for $($c.Port)"
     Eq $script:Result['start'] 'auto-started' "H33 $($c.N) auto-started"
@@ -1520,7 +1606,7 @@ foreach ($c in @(
     @{ N = 'port-missing'; Extra = ''; Pid = 3403; Port = 47989 },
     @{ N = 'update-check-off'; Extra = "port = 45989`r`narbs_webui_update_check = disabled`r`n"; Pid = 3404; Port = 45989 })) {
   $global:H34 = $c
-  Invoke-Case "h34-update-0.3.3-to-0.3.4-$($c.N)" {
+  Invoke-Case "h34-update-0.3.3-to-0.3.5-$($c.N)" {
     $c = $global:H34
     Initialize-FakeInstall
     [IO.File]::WriteAllText((Join-Path $app 'arbs-h-version.txt'), '0.3.3')
@@ -1533,10 +1619,39 @@ foreach ($c in @(
     $PrevStart = $script:Result['service-start-before']; $PrevState = $script:Result['service-before']
     Eq (Invoke-PostInstall) 0 "H34 $($c.N) post-install rc"
     Eq $script:Result['config'] 'kept' "H34 $($c.N) config kept"
-    Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.4' "H34 $($c.N) version file 0.3.4"
+    Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.5' "H34 $($c.N) version file 0.3.5"
     Eq (Get-FileHash -LiteralPath $conf -Algorithm SHA256).Hash $before "H34 $($c.N) sunshine.conf bytes unchanged"
     Eq (Get-ConfiguredPort) $c.Port "H34 $($c.N) ports checked for $($c.Port)"
     Eq $script:Result['start'] 'auto-started' "H34 $($c.N) auto-started"
+  }
+}
+
+# ---------------- PAD1 (0.3.5): update 0.3.4 -> 0.3.5 keeps sunshine.conf byte for byte, gamepad = usbip_ds5 stays
+# (only new configurations get arbs_auto); the ViGEmBus option is offered while it is missing ----------------
+foreach ($c in @(
+    @{ N = 'usbip_ds5'; Extra = "port = 45989`r`n"; Pid = 3501; Port = 45989; Vigem = $false },
+    @{ N = 'usbip_ds5-vigem-present'; Extra = "port = 45989`r`n"; Pid = 3502; Port = 45989; Vigem = $true })) {
+  $global:H35 = $c
+  Invoke-Case "pad1-update-0.3.4-to-0.3.5-$($c.N)" {
+    $c = $global:H35
+    Initialize-FakeInstall
+    [IO.File]::WriteAllText((Join-Path $app 'arbs-h-version.txt'), '0.3.4')
+    if ($c.Vigem) { $S.Services['ViGEmBus'] = @{ Start = 3; Delayed = $false; State = 'RUNNING'; Bin = 'System32\drivers\ViGEmBus.sys'; StopWorks = $true } }
+    $conf = Join-Path $app 'config\sunshine.conf'
+    [IO.File]::WriteAllText($conf, $script:ConfNet2 + $c.Extra)
+    $before = (Get-FileHash -LiteralPath $conf -Algorithm SHA256).Hash
+    [void]$S.Procs.Add((New-FakeProc $c.Pid 'sunshine.exe' "$app\sunshine.exe"))
+    Eq (Invoke-Prepare) 0 "PAD1 $($c.N) prepare rc"
+    $PrevStart = $script:Result['service-start-before']; $PrevState = $script:Result['service-before']
+    $InstallVigem = -not $c.Vigem
+    $script:VigemVerifier = { param($Path) '' }
+    Eq (Invoke-PostInstall) 0 "PAD1 $($c.N) post-install rc"
+    Eq $script:Result['config'] 'kept' "PAD1 $($c.N) config kept"
+    Eq (Get-FileHash -LiteralPath $conf -Algorithm SHA256).Hash $before "PAD1 $($c.N) sunshine.conf bytes unchanged (usbip_ds5 stays)"
+    Eq ([IO.File]::ReadAllText((Join-Path $app 'arbs-h-version.txt'))) '0.3.5' "PAD1 $($c.N) version file 0.3.5"
+    if ($c.Vigem) { Ok ($script:Result['vigembus'] -like 'present version=*') "PAD1 $($c.N) ViGEmBus present, skipped" }
+    else { Eq $script:Result['vigembus'] 'installed 1.22.0' "PAD1 $($c.N) update installs the missing ViGEmBus" }
+    Eq $script:Result['start'] 'auto-started' "PAD1 $($c.N) auto-started"
   }
 }
 
@@ -1591,7 +1706,7 @@ $fake = @(
 $planFile = Join-Path $cli 'plan.txt'
 & $ps -NoProfile -ExecutionPolicy Bypass -File $Helper -Action plan -DryRun -FakeRoot $cli -AppDir (Join-Path $cli 'app') -DataRoot (Join-Path $cli 'ProgramData\ARBS-H') -PlanOut $planFile | Out-Null
 Eq $LASTEXITCODE 0 'CLI -DryRun plan exit 0'
-Eq (Get-Content -LiteralPath $planFile) @('apollo_installed=1', 'apollo_start=auto', 'apollo_state=RUNNING', 'vibepollo_config=', 'arbsh_installed=0', 'arbsh_config=0', 'usbip_present=1', 'sudovda_present=1', 'ports_busy=45989,45999', 'rollback_record=1') 'CLI -DryRun -FakeRoot plan output (fake.json, NET2: 45989 family, TCP + UDP)'
+Eq (Get-Content -LiteralPath $planFile) @('apollo_installed=1', 'apollo_start=auto', 'apollo_state=RUNNING', 'vibepollo_config=', 'arbsh_installed=0', 'arbsh_config=0', 'usbip_present=1', 'sudovda_present=1', 'vigembus_present=1', 'ports_busy=45989,45999', 'rollback_record=1') 'CLI -DryRun -FakeRoot plan output (fake.json, NET2: 45989 family, TCP + UDP)'
 $ErrorActionPreference = 'Continue'
 & $ps -NoProfile -ExecutionPolicy Bypass -File $Helper -Action plan -DryRun -FakeRoot $cli -AppDir 'C:\Program Files\ARBS-H' -PlanOut (Join-Path $cli 'x.txt') 2>$null | Out-Null
 $refused = $LASTEXITCODE

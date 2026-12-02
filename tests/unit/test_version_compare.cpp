@@ -43,6 +43,13 @@ TEST(VersionCompareTest, ArbsH033SeesV034) {
   EXPECT_EQ(version_compare::compare_semver("0.3.4", "v0.3.4"), 0);
 }
 
+// ARBS-H 0.3.5 (PAD1): an installed 0.3.4 sees the v0.3.5 release as newer, 0.3.5 does not.
+TEST(VersionCompareTest, ArbsH034SeesV035) {
+  EXPECT_LT(version_compare::compare_semver("0.3.4", "v0.3.5"), 0);
+  EXPECT_GT(version_compare::compare_semver("v0.3.5", "0.3.4"), 0);
+  EXPECT_EQ(version_compare::compare_semver("0.3.5", "v0.3.5"), 0);
+}
+
 TEST(VersionCompareTest, StableRespinsSortAbovePlainRelease) {
   EXPECT_LT(version_compare::compare_semver("1.14.14", "1.14.14-stable.1"), 0);
   EXPECT_GT(version_compare::compare_semver("1.14.14-stable.1", "1.14.14"), 0);

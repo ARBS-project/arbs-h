@@ -32,6 +32,9 @@ namespace arbs::gamepad_notice {
     vhf_failed,
     vigem_missing,
     vigem_failed,
+    /// ARBS-H 0.3.5 (PAD1): gamepad = arbs_auto, a pad that would be an Xbox pad connected as a DualSense because no
+    /// Xbox virtual pad driver (ViGEmBus / Vibepollo driver) is installed. Guidance, not a failure; once per run.
+    xbox_driver_missing,
   };
 
   /**
@@ -39,9 +42,10 @@ namespace arbs::gamepad_notice {
    * usbip_ds5 never does (the USB/IP DualSense has no ViGEm fallback). x360 / ds4 always do. auto, vhf and vhf_* do
    * only when the Vibepollo driver is not available (same rule the classic UI health check used before, plus usbip_ds5).
    * Unknown values behave like auto (config.cpp keeps the default for a value it does not know).
+   * ARBS-H 0.3.5 (PAD1): arbs_auto never does either (a pad that would be an Xbox pad becomes the DualSense instead).
    */
   constexpr bool needs_vigem(std::string_view gamepad, bool vhf_driver_available) {
-    if (gamepad == "usbip_ds5") {
+    if (gamepad == "usbip_ds5" || gamepad == "arbs_auto") {
       return false;
     }
     if (gamepad == "x360" || gamepad == "ds4") {
@@ -80,6 +84,8 @@ namespace arbs::gamepad_notice {
         return {"Gamepad Input Unavailable", "ViGEm is not installed. Click for setup info", "/", "/arbs/controller"};
       case notice_e::vigem_failed:
         return {"Gamepad Input Unavailable", "ViGEm could not create the controller. Click for the controller settings", "/", "/arbs/controller"};
+      case notice_e::xbox_driver_missing:
+        return {"Controller Connected as DualSense", "No Xbox virtual pad driver (ViGEmBus) is installed, so this pad works as a DualSense. Click for setup info", "/", "/arbs/controller"};
       case notice_e::none:
         break;
     }

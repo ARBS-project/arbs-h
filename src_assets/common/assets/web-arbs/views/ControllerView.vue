@@ -8,13 +8,26 @@
 // 0.3.2 (H032 §3-2): changing a switch or select never moves or re-wraps anything: the help under the gamepad type and
 // the trigger status keeps the height of its longest text (SwapText), the reason lines keep their place (ReasonText
 // choices + ok text), and the "restart needed" notes are always-visible help instead of boxes that appear.
-import { computed } from 'vue';
+// 0.3.5 (PAD1): "ARBS 자동(권장)" first in the gamepad list; "Xbox virtual pad driver: installed / not installed" from
+// GET /api/health/vigem (ARBS-H itself, read once when the page opens), with the official ViGEmBus release link and the
+// end-of-development note when it is missing. The link is a plain link: nothing outside ARBS-H is called by the page.
+import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
+import { apiGet } from '@/api/client';
 import CardSave from '@/components/CardSave.vue';
 import ReasonText from '@/components/ReasonText.vue';
 import SwapText from '@/components/SwapText.vue';
-import { clampGain, gamepadOptions, isHiddenGamepad, triggerOptions, type TriggerStatus } from '@/logic/config';
+import {
+  VIGEMBUS_RELEASES_URL,
+  clampGain,
+  gamepadOptions,
+  isHiddenGamepad,
+  triggerOptions,
+  xboxDriverState,
+  type TriggerStatus,
+  type XboxDriverState,
+} from '@/logic/config';
 import { controllerOffReason, dualSenseReason } from '@/logic/rules';
 import { useSettingsStore } from '@/stores/settings';
 
@@ -29,6 +42,24 @@ const hiddenGamepad = computed(() => isHiddenGamepad(draft.value.gamepad));
 const triggers = computed(() => triggerOptions(draft.value.arbs_trigger_status));
 const triggerOff = computed(() => draft.value.arbs_trigger_status === 'disabled');
 const triggerOld = computed(() => draft.value.arbs_trigger_status === 'enabled');
+
+const xboxDriver = ref<XboxDriverState>('checking');
+onMounted(async () => {
+  try {
+    xboxDriver.value = xboxDriverState(await apiGet<unknown>('/api/health/vigem'));
+  } catch {
+    xboxDriver.value = 'unknown';
+  }
+});
+const xboxDriverText = computed(() =>
+  xboxDriver.value === 'installed'
+    ? t('controller.xbox_driver_installed')
+    : xboxDriver.value === 'missing'
+      ? t('controller.xbox_driver_missing')
+      : xboxDriver.value === 'checking'
+        ? t('controller.xbox_driver_checking')
+        : t('controller.xbox_driver_unknown'),
+);
 
 /** Help under the gamepad type: one text per listed type, or the "input off" reason (same place, same height). */
 const gamepadHelp = computed(() => [
@@ -109,6 +140,19 @@ function setGain(event: Event): void {
         </label>
         <p v-if="hiddenGamepad" id="warn-gamepad" class="banner banner--warn" role="status" data-gamepad-warning>
           {{ t('controller.gamepad_warning') }}
+        </p>
+
+        <div class="field" data-xbox-driver :data-state="xboxDriver">
+          <span>
+            {{ t('controller.xbox_driver') }}: <strong data-xbox-driver-state>{{ xboxDriverText }}</strong>
+          </span>
+          <small class="muted">{{ t('controller.xbox_driver_help') }}</small>
+        </div>
+        <p v-if="xboxDriver === 'missing'" class="banner banner--warn" role="status" data-xbox-driver-missing>
+          {{ t('controller.xbox_driver_missing_help') }}
+          <a :href="VIGEMBUS_RELEASES_URL" target="_blank" rel="noopener noreferrer" data-xbox-driver-link>{{ t('controller.xbox_driver_link') }}</a>
+          <br />
+          <small>{{ t('controller.xbox_driver_eol') }}</small>
         </p>
 
         <label class="switch" data-feature="H-SET-067">

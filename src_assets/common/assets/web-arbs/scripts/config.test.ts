@@ -93,18 +93,19 @@ test('restart notice for trigger status and precise clock; save states', () => {
   assert.equal(saveStateAfter({ status: false }, ['gamepad']), 'error');
 });
 
-test('H021 gamepad list: usbip_ds5 first, auto, the rest hidden (not removed from the server list)', () => {
-  assert.deepEqual([...ARBS_GAMEPAD_LIST], ['usbip_ds5', 'auto']);
-  assert.equal(GAMEPAD_TYPES.length, 11);
+test('H021 gamepad list (0.3.5 PAD1: arbs_auto first): arbs_auto, usbip_ds5, auto, the rest hidden (not removed from the server list)', () => {
+  assert.deepEqual([...ARBS_GAMEPAD_LIST], ['arbs_auto', 'usbip_ds5', 'auto']);
+  assert.equal(GAMEPAD_TYPES.length, 12);
   assert.deepEqual(gamepadOptions('usbip_ds5'), [
+    { value: 'arbs_auto', hidden: false },
     { value: 'usbip_ds5', hidden: false },
     { value: 'auto', hidden: false },
   ]);
-  assert.deepEqual(gamepadOptions('auto').map((o) => o.value), ['usbip_ds5', 'auto']);
+  assert.deepEqual(gamepadOptions('auto').map((o) => o.value), ['arbs_auto', 'usbip_ds5', 'auto']);
   for (const hidden of ['x360', 'ds4', 'vhf', 'vhf_xbox', 'vhf_xbox_one', 'vhf_ds4', 'vhf_ds5', 'vhf_switch', 'vhf_steam']) {
     assert.equal(isHiddenGamepad(hidden), true, hidden);
     const options = gamepadOptions(hidden);
-    assert.deepEqual(options.map((o) => o.value), ['usbip_ds5', 'auto', hidden], hidden);
+    assert.deepEqual(options.map((o) => o.value), ['arbs_auto', 'usbip_ds5', 'auto', hidden], hidden);
     assert.equal(options.at(-1)!.hidden, true, hidden);
   }
   assert.equal(isHiddenGamepad('usbip_ds5'), false);

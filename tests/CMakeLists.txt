@@ -2126,6 +2126,8 @@ sunshine_register_component(NAME test_component_arbs_haptics_timing TEST_SOURCE 
 sunshine_register_component(NAME test_component_arbs_webui_route TEST_SOURCE unit/test_arbs_webui_route.cpp)
 # ARBS-H 0.3.3 (H033 P2): header-only "gamepad unavailable" notice rules (no ViGEm notice for usbip_ds5).
 sunshine_register_component(NAME test_component_arbs_gamepad_notice TEST_SOURCE unit/test_arbs_gamepad_notice.cpp)
+# ARBS-H 0.3.5 (PAD1): header-only arbs_auto choice (arriving type / capabilities / Xbox driver -> device, log line).
+sunshine_register_component(NAME test_component_arbs_auto_gamepad TEST_SOURCE unit/test_arbs_auto_gamepad.cpp)
 # ARBS-H 0.3.3 (H033 #2, #3, P1 A): last connection attempt record and its diagnostics JSON (no address kept).
 sunshine_register_component(NAME test_component_arbs_connection_attempt TEST_SOURCE unit/test_arbs_connection_attempt.cpp
     LINK_LIBRARIES nlohmann_json::nlohmann_json)

@@ -23,7 +23,7 @@ param(
   [string]$AppDir = (Join-Path $env:ProgramFiles 'ARBS-H'),
   [string]$DataRoot = (Join-Path $env:ProgramData 'ARBS-H'),
   [string]$VibepolloConfig = '',
-  [string]$Version = '0.3.4',
+  [string]$Version = '0.3.5',
   # H013 O4: ARBS-H service start type and state seen by the first prepare (auto|delayed-auto|demand|disabled|none and
   # an sc.exe state). Plain strings on purpose: an unexpected value must not stop post-install at parameter binding.
   [string]$PrevStart = '',
@@ -35,6 +35,8 @@ param(
   [switch]$VibepolloStopApproved,
   [switch]$InstallUsbip,
   [switch]$InstallSudoVda,
+  # PAD1 (0.3.5, EA-PAD1-R-03): install the bundled ViGEmBus (Xbox virtual pad driver) when it is missing.
+  [switch]$InstallVigem,
   [switch]$RemoveConfig,
   [switch]$RestoreVibepollo,
   [switch]$DryRun,
@@ -64,6 +66,22 @@ $script:ArbsDefaultPort = 45989
 $script:ServerDefaultPort = 47989
 $script:MigrateFiles = @('sunshine.conf', 'apps.json', 'sunshine_state.json', 'vibeshine_state.json')
 $script:BackupKeep = 3
+# PAD1 (0.3.5, EA-PAD1-R-03): ViGEmBus 1.22.0 = the official signed installer of nefarius/ViGEmBus (GitHub release
+# v1.22.0), bundled unchanged (no rebuild, no edit) in {app}\drivers\vigembus. Checked when the installer is built
+# (arbs-h-vigembus-stage.ps1) and again right before it runs: SHA-256 (same value as the winget manifest
+# ViGEm.ViGEmBus 1.22.0) and the Authenticode signer certificate (thumbprint + name). Silent switches = the winget
+# manifest "Silent" switches. Upstream reference: Sunshine 1d4f5c379 (#4088) bundled ViGEmBus 1.21.442 with a pinned
+# SHA-256 (file(DOWNLOAD EXPECTED_HASH)) and ran it with /passive /promptrestart; Vibepollo removed the bundle (d8b4d4b15)
+# and its /api/vigembus/install runs scripts\vigembus_installer.exe /quiet. ViGEmBus is never removed by ARBS-H.
+$script:VigemVersion = '1.22.0'
+$script:VigemInstallerName = 'ViGEmBus_1.22.0_x64_x86_arm64.exe'
+$script:VigemInstallerUrl = 'https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe'
+$script:VigemInstallerSha256 = '89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A'
+$script:VigemInstallerSize = 6278576
+$script:VigemSignerThumbprint = '1F431092EC96A80B41AB5317F53AC02EA6F9B89B'
+$script:VigemSignerName = 'Nefarius Software Solutions e.U.'
+$script:VigemInstallArgs = '/exenoui /qn /norestart'
+$script:VigemService = 'ViGEmBus'
 
 $script:Plan = New-Object System.Collections.Generic.List[string]
 $script:Runner = $null
@@ -71,6 +89,7 @@ $script:AclReader = $null   # tests inject { param($Path) <SDDL> } (the fake run
 $script:ProcessLister = $null   # tests inject a list of { Id; ParentId; Name; Path }
 $script:FileBusyProbe = $null   # tests inject { param($Path) <$true when locked> }
 $script:LockerProbe = $null   # H013 O5: tests inject { param([string[]]$Paths) list of { Id; Name } }
+$script:VigemVerifier = $null   # PAD1: tests inject { param($Path) '' = the pinned installer, otherwise the reason }
 $script:HelperImage = 'sunshine_display_helper.exe'
 $script:RestoreWaitSeconds = 20
 $script:RunningWaitSeconds = 15   # H013 O4: sc start only confirms the request; RUNNING is checked this long
@@ -139,6 +158,8 @@ function Initialize-Context {
 }
 
 function Resolve-SystemExe([string]$Exe) {
+  # PAD1 (0.3.5): a full path (the bundled ViGEmBus installer, checked by Test-VigemInstallerFile first) runs as is.
+  if ([IO.Path]::IsPathRooted($Exe)) { return $Exe }
   $sys = Join-Path $env:SystemRoot 'System32'
   switch ($Exe.ToLowerInvariant()) {
     'powershell.exe' { return (Join-Path $sys 'WindowsPowerShell\v1.0\powershell.exe') }
@@ -252,6 +273,35 @@ function Test-PathInScope([string]$Path) {
 
 function Test-UsbipPresent { return ((Invoke-Ext 'sc.exe' 'query usbip2_ude').ExitCode -eq 0) }
 
+# PAD1 (0.3.5): ViGEmBus present = its service exists (same test as usbip-win2). Version = ViGEmBus.sys file version.
+function Test-VigemPresent { return ((Invoke-Ext 'sc.exe' ('query {0}' -f $script:VigemService)).ExitCode -eq 0) }
+
+function Get-VigemDriverVersion {
+  $sys = Join-Path $env:SystemRoot 'System32\drivers\ViGEmBus.sys'
+  if (-not (Test-PathInScope $sys)) { return '' }
+  try { return ([string](Get-Item -LiteralPath $sys).VersionInfo.FileVersion).Trim() } catch { return '' }
+}
+
+function Get-VigemInstallerPath { return (Join-Path $AppDir ('drivers\vigembus\' + $script:VigemInstallerName)) }
+
+# '' when $Path is exactly the pinned ViGEmBus installer, otherwise the reason (one word + value). Used when the ARBS-H
+# installer is built (arbs-h-vigembus-stage.ps1) and right before the bundled file runs (Invoke-Drivers).
+function Test-VigemInstallerFile([string]$Path) {
+  if ($script:VigemVerifier) { return [string](& $script:VigemVerifier $Path) }
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return 'missing' }
+  $size = (Get-Item -LiteralPath $Path).Length
+  if ($size -ne $script:VigemInstallerSize) { return ('size-mismatch ' + $size) }
+  $hash = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToUpperInvariant()
+  if ($hash -ne $script:VigemInstallerSha256) { return ('sha256-mismatch ' + $hash) }
+  $sig = Get-AuthenticodeSignature -LiteralPath $Path
+  if ($sig.Status -ne 'Valid') { return ('signature-' + $sig.Status) }
+  $cert = $sig.SignerCertificate
+  if (-not $cert -or $cert.Thumbprint -ne $script:VigemSignerThumbprint) { return 'signer-thumbprint-mismatch' }
+  $name = $cert.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+  if ($name -ne $script:VigemSignerName) { return ('signer-name-mismatch ' + $name) }
+  return ''
+}
+
 function Test-SudoVdaPresent {
   $r = Invoke-Ext 'pnputil.exe' '/enum-devices /class Display'
   return ($r.ExitCode -eq 0 -and $r.Output -match '(?i)SudoMaker Virtual Display|SUDOVDA')
@@ -343,6 +393,7 @@ function Invoke-Plan {
     arbsh_config     = [int](Test-Path -LiteralPath (Join-Path $AppDir 'config\sunshine.conf'))
     usbip_present    = [int](Test-UsbipPresent)
     sudovda_present  = [int](Test-SudoVdaPresent)
+    vigembus_present = [int](Test-VigemPresent)
     ports_busy       = ((Get-BusyPorts) -join ',')
     rollback_record  = [int](Test-Path -LiteralPath (Join-Path $DataRoot 'rollback\apolloservice.json'))
   }
@@ -387,8 +438,9 @@ function Invoke-StopVibepollo {
 
 function Get-NewLine([string]$Text) { if ($Text -match "`r`n") { return "`r`n" } return "`n" }
 
-# D-R1a-10: one disabled dd_use_sunshine_virtual_display_driver line, gamepad = usbip_ds5, update defaults if
-# missing, lines pointing into the old Vibepollo folder commented out. Everything else is kept as is.
+# D-R1a-10: one disabled dd_use_sunshine_virtual_display_driver line, gamepad = arbs_auto (0.3.5 PAD1; usbip_ds5 up to
+# 0.3.4), update defaults if missing, lines pointing into the old Vibepollo folder commented out. Everything else is kept
+# as is. Only a configuration imported from Vibepollo gets this (an existing ARBS-H configuration is never touched).
 function Repair-ConfText([string]$Text) {
   $nl = Get-NewLine $Text
   $lines = @()
@@ -398,13 +450,13 @@ function Repair-ConfText([string]$Text) {
   $hasGamepad = $false; $hasInterval = $false; $hasPre = $false
   foreach ($line in $lines) {
     if ($line -match '^\s*dd_use_sunshine_virtual_display_driver\s*=') { continue }
-    if ($line -match '^\s*gamepad\s*=') { $out.Add('gamepad = usbip_ds5'); $hasGamepad = $true; continue }
+    if ($line -match '^\s*gamepad\s*=') { $out.Add('gamepad = arbs_auto'); $hasGamepad = $true; continue }
     if ($line -match '^\s*update_check_interval\s*=') { $hasInterval = $true }
     if ($line -match '^\s*notify_pre_releases\s*=') { $hasPre = $true }
     if ($line -notmatch '^\s*#' -and $line -match '(?i)[\\/]Vibepollo[\\/]') { $out.Add('# arbs-h migrate (old Vibepollo path): ' + $line); continue }
     $out.Add($line)
   }
-  if (-not $hasGamepad) { $out.Add('gamepad = usbip_ds5') }
+  if (-not $hasGamepad) { $out.Add('gamepad = arbs_auto') }
   $out.Add('dd_use_sunshine_virtual_display_driver = disabled')
   if (-not $hasInterval) { $out.Add('update_check_interval = 86400') }
   if (-not $hasPre) { $out.Add('notify_pre_releases = false') }
@@ -567,6 +619,23 @@ function Invoke-Drivers {
     if ($r.ExitCode -eq 0) { Set-Result 'sudovda' 'installed' } else { Set-Result 'sudovda' 'install-failed'; $rc = 4 }
   }
   else { Set-Result 'sudovda' 'missing' }
+  # PAD1 (0.3.5, EA-PAD1-R-03): ViGEmBus. Already there = skipped, only the version is recorded. A refused (file check)
+  # or failed silent install never fails the ARBS-H install (rc unchanged): ARBS-H then connects pads other than the APEX
+  # as a DualSense and the ARBS WebUI controller page shows "not installed" with the setup guidance. Never removed.
+  if (Test-VigemPresent) { Set-Result 'vigembus' ('present version=' + (Get-VigemDriverVersion)) }
+  elseif ($InstallVigem) {
+    $exe = Get-VigemInstallerPath
+    $bad = Test-VigemInstallerFile $exe
+    if ($bad) { Set-Result 'vigembus' ('install-refused ' + $bad) }
+    else {
+      Write-Log ('vigembus: ViGEmBus {0} installer checked (sha256 {1}, signer {2} {3}), silent install' -f $script:VigemVersion, $script:VigemInstallerSha256, $script:VigemSignerName, $script:VigemSignerThumbprint)
+      $r = Invoke-Ext $exe $script:VigemInstallArgs
+      if ($r.ExitCode -eq 0) { Set-Result 'vigembus' ('installed ' + $script:VigemVersion) }
+      elseif ($r.ExitCode -eq 3010) { Set-Result 'vigembus' ('installed ' + $script:VigemVersion + ' reboot-required') }
+      else { Set-Result 'vigembus' ('install-failed exit=' + $r.ExitCode) }
+    }
+  }
+  else { Set-Result 'vigembus' 'missing' }
   return $rc
 }
 

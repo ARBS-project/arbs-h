@@ -797,6 +797,7 @@
     "gamepad_vhf_ds4": "Vibepollo Virtual Gamepad (DualShock 4)",
     "gamepad_vhf_ds5": "Vibepollo Virtual Gamepad (DualSense)",
     "gamepad_usbip_ds5": "DualSense with waveform haptics",
+    "gamepad_arbs_auto": "ARBS automatic (APEX / PlayStation pads as DualSense, other pads as Xbox)",
     "gamepad_vhf_switch": "Vibepollo Virtual Gamepad (Switch Pro)",
     "gamepad_vhf_steam": "Vibepollo Virtual Gamepad (Steam Controller)",
     "gamepad_xone": "XOne (Xbox One)",

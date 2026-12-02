@@ -20,8 +20,9 @@ export type WebUiDefault = (typeof WEBUI_DEFAULTS)[number];
 export const VIRTUAL_DISPLAY_MODES = ['per_client', 'shared', 'disabled'] as const;
 export const RESOLUTION_OPTIONS = ['auto', 'manual', 'disabled'] as const;
 
-/** Server list (src/platform/windows/input.cpp supported_gamepads). usbip_ds5 = ARBS. */
+/** Server list (src/platform/windows/input.cpp supported_gamepads). arbs_auto = ARBS (0.3.5), usbip_ds5 = DualSense only. */
 export const GAMEPAD_TYPES = [
+  'arbs_auto',
   'usbip_ds5',
   'auto',
   'x360',
@@ -39,8 +40,10 @@ export const GAMEPAD_TYPES = [
  * H021 (docs/analysis/H021.md §4-1, EA-H021-U-01): gamepad types listed in the ARBS WebUI. Only the
  * ones confirmed for ARBS so far; the others are not deleted (server and classic UI keep them) and
  * get added back here once tested. usbip_ds5 first = "ARBS 권장(모든 기능)".
+ * 0.3.5 (PAD1): arbs_auto first = "ARBS 자동(권장)" (APEX / PlayStation pads = DualSense, other pads = Xbox), then
+ * usbip_ds5 = "DualSense만" (every pad a DualSense, as before), then auto.
  */
-export const ARBS_GAMEPAD_LIST: readonly string[] = ['usbip_ds5', 'auto'];
+export const ARBS_GAMEPAD_LIST: readonly string[] = ['arbs_auto', 'usbip_ds5', 'auto'];
 
 /** Value the server really uses: an unknown name is ignored and the default "auto" stays (config.cpp string_restricted_f). */
 export function effectiveGamepad(value: string): string {
@@ -288,3 +291,21 @@ export function mayLeave(dirty: boolean, samePage: boolean, ask: () => boolean):
   if (!dirty || samePage) return true;
   return ask();
 }
+
+/**
+ * 0.3.5 (PAD1): "Xbox virtual pad driver: installed / not installed" on the controller page, from GET /api/health/vigem
+ * (`xbox_driver` = ViGEmBus or the Vibepollo driver; an older server only has `installed` = ViGEmBus). `unknown` = no
+ * answer (older server, error). Local server only: the page never calls anything outside ARBS-H for this.
+ */
+export type XboxDriverState = 'checking' | 'installed' | 'missing' | 'unknown';
+
+export function xboxDriverState(answer: unknown): XboxDriverState {
+  if (!answer || typeof answer !== 'object') return 'unknown';
+  const a = answer as { xbox_driver?: unknown; installed?: unknown };
+  const value = typeof a.xbox_driver === 'boolean' ? a.xbox_driver : typeof a.installed === 'boolean' ? a.installed : null;
+  if (value === null) return 'unknown';
+  return value ? 'installed' : 'missing';
+}
+
+/** Official ViGEmBus release page (shown as a plain link when the driver is missing; nothing is fetched from it). */
+export const VIGEMBUS_RELEASES_URL = 'https://github.com/nefarius/ViGEmBus/releases';

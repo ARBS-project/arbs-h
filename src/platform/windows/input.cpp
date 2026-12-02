@@ -23,6 +23,7 @@
 // local includes
 #include "keylayout.h"
 #include "misc.h"
+#include "src/arbs_auto_gamepad.h"
 #include "src/arbs_gamepad_notice.h"
 #include "src/config.h"
 #include "src/system_tray.h"
@@ -240,6 +241,8 @@ namespace platf {
     bool vhf_gamepad_available {false};
     // ARBS-H 0.3.3 (H033 P2): the provider is the USB/IP DualSense, not the Vibepollo driver (log wording only).
     bool usbip_dualsense_provides {false};
+    // ARBS-H 0.3.5 (PAD1): gamepad = arbs_auto (log wording only: ViGEmBus is optional there).
+    bool arbs_auto_selected {false};
 
     [[nodiscard]] bool available() const noexcept {
       return driver_available;
@@ -254,7 +257,9 @@ namespace platf {
         // Only a problem if nothing else can provide a gamepad. With Vibepollo's own driver
         // present, ViGEmBus is simply not in use, and warning about it sends people chasing a
         // dependency they no longer need.
-        if (usbip_dualsense_provides) {
+        if (arbs_auto_selected) {
+          BOOST_LOG(info) << "ViGEmBus is not installed; with gamepad = arbs_auto, pads other than the APEX / PlayStation pads connect as a DualSense until an Xbox virtual pad driver is installed."sv;
+        } else if (usbip_dualsense_provides) {
           BOOST_LOG(info) << "ViGEmBus is not installed; it is not needed for the USB/IP DualSense (usbip_ds5)."sv;
         } else if (vhf_gamepad_available) {
           BOOST_LOG(info) << "ViGEmBus is not installed; the Vibepollo virtual gamepad driver is available."sv;
@@ -601,6 +606,22 @@ namespace platf {
 #endif
   }
 
+  /**
+   * @brief ARBS-H 0.3.5 (PAD1): gamepad = arbs_auto wanted an Xbox pad but no Xbox virtual pad driver is installed, so
+   *        the pad was made a DualSense. Guidance notice, once per ARBS-H run (the ARBS WebUI controller page shows the
+   *        driver state every time).
+   */
+  static void notify_xbox_driver_missing_once() {
+    static std::atomic_bool shown {false};
+    if (shown.exchange(true)) {
+      return;
+    }
+#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
+    const auto text = arbs::gamepad_notice::text_for(arbs::gamepad_notice::notice_e::xbox_driver_missing);
+    system_tray::update_tray_gamepad_unavailable(text.title.data(), text.text.data(), text.legacy_path.data(), text.arbs_path.data());
+#endif
+  }
+
   static bool usbip_owns_gamepad(const input_raw_t *raw, int nr) {
     return nr >= 0 && nr < MAX_GAMEPADS && raw->gamepad_backend[nr] == gamepad_backend_e::usbip;
   }
@@ -624,6 +645,7 @@ namespace platf {
     raw.vigem = new vigem_t {};
     raw.vigem->vhf_gamepad_available = vhf_available &&
                                          (config::input.gamepad == "auto" || vhf_gamepad_selected());
+    raw.vigem->arbs_auto_selected = config::input.gamepad == arbs::auto_gamepad::setting;
     raw.vigem->usbip_dualsense_provides = !raw.vigem->vhf_gamepad_available &&
                                           (usbip_available && (config::input.gamepad == "usbip_ds5" ||
                                                                dualsense_usbip_gamepad::enabled()));
@@ -1514,12 +1536,75 @@ namespace platf {
     }
   }
 
+  /**
+   * @brief ARBS-H 0.3.5 (PAD1): gamepad = arbs_auto. APEX / PlayStation pads get the composite DualSense (usbip_ds5
+   *        path), other pads an Xbox pad (Vibepollo driver Xbox Series, else ViGEmBus Xbox 360), and with no Xbox
+   *        driver (or when it fails) the composite DualSense, so a controller is never left out. One log line per slot.
+   *        The per-app "DualSense HD haptics" switch does not change the slot type here (src/arbs_auto_gamepad.h).
+   */
+  static int alloc_arbs_auto_gamepad(input_raw_t *raw, const gamepad_id_t &id, const gamepad_arrival_t &metadata, feedback_queue_t &feedback_queue) {
+    namespace ag = arbs::auto_gamepad;
+    const ag::drivers_t drivers {
+      raw->vhf != nullptr && raw->vhf->available(),
+      raw->vigem != nullptr && raw->vigem->available(),
+    };
+    std::optional<ag::choice_t> choice = ag::choose(metadata.type, metadata.capabilities, drivers);
+    BOOST_LOG(info) << ag::log_line(id.globalIndex, metadata.type, metadata.capabilities, *choice);
+
+    while (choice) {
+      int result = -1;
+      switch (choice->device) {
+        case ag::device_e::dualsense:
+          // ARBS-H H2: the slot code does not read config; pass the setting before binding.
+          dualsense_usbip_gamepad::set_trigger_status(config::input.arbs_trigger_status);
+          if (raw->usbip && raw->usbip->alloc(id, metadata, feedback_queue) == 0) {
+            raw->gamepad_backend[id.globalIndex] = gamepad_backend_e::usbip;
+            if (ag::is_missing_driver(choice->reason)) {
+              notify_xbox_driver_missing_once();
+            }
+            return 0;
+          }
+          BOOST_LOG(error) << "Gamepad " << id.globalIndex << " (arbs_auto) could not create the DualSense USB/audio controller";
+          notify_gamepad_failure(arbs::gamepad_notice::failed_backend_e::usbip_dualsense, drivers.vigem);
+          return -1;
+        case ag::device_e::vhf_xbox:
+          result = raw->vhf->alloc(id, feedback_queue, vhf_profile_e::xbox_series, metadata.capabilities);
+          if (result == 0) {
+            raw->gamepad_backend[id.globalIndex] = gamepad_backend_e::vhf;
+          }
+          break;
+        case ag::device_e::vigem_x360:
+          result = raw->vigem->alloc_gamepad_internal(id, feedback_queue, Xbox360Wired);
+          if (result == 0) {
+            raw->gamepad_backend[id.globalIndex] = gamepad_backend_e::vigem;
+          }
+          break;
+      }
+      if (result == 0) {
+        return 0;
+      }
+      const auto failed = choice->device;
+      choice = ag::after_failure(failed, drivers);
+      if (choice) {
+        BOOST_LOG(warning) << "Gamepad " << id.globalIndex << " (arbs_auto): " << ag::device_name(failed)
+                           << " could not be created; trying " << ag::device_name(choice->device)
+                           << ", reason: " << ag::reason_name(choice->reason);
+      }
+    }
+    return -1;
+  }
+
   int alloc_gamepad(input_t &input, const gamepad_id_t &id, const gamepad_arrival_t &metadata, feedback_queue_t feedback_queue) {
     auto raw = (input_raw_t *) input.get();
 
     if (id.globalIndex < 0 || id.globalIndex >= MAX_GAMEPADS) {
       BOOST_LOG(error) << "Gamepad index out of range: "sv << id.globalIndex;
       return -1;
+    }
+
+    // ARBS-H 0.3.5 (PAD1): arbs_auto decides per arriving controller (src/arbs_auto_gamepad.h).
+    if (config::input.gamepad == arbs::auto_gamepad::setting) {
+      return alloc_arbs_auto_gamepad(raw, id, metadata, feedback_queue);
     }
 
     // Give every selected DualSense its audio function when the transport is
@@ -2289,6 +2374,9 @@ namespace platf {
     if (!input) {
       static std::vector gps {
         supported_gamepad_t {"auto", true, ""},
+        // ARBS-H 0.3.5 (PAD1): ARBS automatic (APEX / PlayStation = DualSense, other pads = Xbox). Not first: the
+        // built-in default stays "auto"; new ARBS-H installs get arbs_auto from the sunshine.conf template.
+        supported_gamepad_t {"arbs_auto", false, ""},
         supported_gamepad_t {"x360", false, ""},
         supported_gamepad_t {"ds4", false, ""},
         supported_gamepad_t {"vhf", false, ""},
@@ -2317,6 +2405,8 @@ namespace platf {
     // ds4 == ps4
     static std::vector gps {
       supported_gamepad_t {"auto", enabled || vhf_enabled, enabled || vhf_enabled ? "" : reason},
+      // arbs_auto works with the USB/IP DualSense alone (other pads then connect as a DualSense).
+      supported_gamepad_t {"arbs_auto", usbip_enabled || enabled || vhf_enabled, usbip_enabled || enabled || vhf_enabled ? "" : usbip_reason},
       supported_gamepad_t {"x360", enabled, reason},
       supported_gamepad_t {"ds4", enabled, reason},
       supported_gamepad_t {"vhf", vhf_enabled, vhf_reason},

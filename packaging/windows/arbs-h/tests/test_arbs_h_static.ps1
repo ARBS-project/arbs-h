@@ -11,9 +11,9 @@ param(
   [Parameter(Mandatory = $true)][string]$StageDir,
   [Parameter(Mandatory = $true)][string]$SetupExe,
   [string]$UninstallKeysFile = '',
-  [string]$Version = '0.3.4',
-  # H013 S11: commit the changes of this release start from (H034 0.3.4: v0.3.3 = 348988779; H033 0.3.3: v0.3.2 = 96970e170; H032 0.3.2: v0.3.1 = f675a35f2; H031 0.3.1: v0.3.0 = 1fcfc4801; NET2 0.3.0: v0.2.2 = db6b5136f; H022 used v0.2.1 = abcf16b44; H021 used v0.2.0 = 5472d513a; UI1b used v0.1.3 = 9bf60beb9; H013 used v0.1.2 = 8967d7c87).
-  [string]$BaseCommit = '3489887791292c5e89fa324a606b081930d26b4c'
+  [string]$Version = '0.3.5',
+  # H013 S11: commit the changes of this release start from (PAD1 0.3.5: v0.3.4 = 705f32e08; H034 0.3.4: v0.3.3 = 348988779; H033 0.3.3: v0.3.2 = 96970e170; H032 0.3.2: v0.3.1 = f675a35f2; H031 0.3.1: v0.3.0 = 1fcfc4801; NET2 0.3.0: v0.2.2 = db6b5136f; H022 used v0.2.1 = abcf16b44; H021 used v0.2.0 = 5472d513a; UI1b used v0.1.3 = 9bf60beb9; H013 used v0.1.2 = 8967d7c87).
+  [string]$BaseCommit = '705f32e086c5991aae573c70fa1683afc74676f0'
 )
 $ErrorActionPreference = 'Stop'
 $pkg = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -365,6 +365,25 @@ foreach ($exe in @('sunshine.exe', 'tools\sunshinesvc.exe', 'tools\dxgi-info.exe
   if (Test-Path -LiteralPath $p) { Ok ($latin.GetString([IO.File]::ReadAllBytes($p)).Contains($needle)) "S15 $exe carries the ARBS icon (16 px image found)" }
   else { Ok $false "S15 $exe missing from stage" }
 }
+
+# PAD1 (0.3.5, EA-PAD1-R-03): the official signed ViGEmBus 1.22.0 installer, unchanged, with its BSD-3 text and notice.
+$vigemExe = Join-Path $StageDir 'drivers\vigembus\ViGEmBus_1.22.0_x64_x86_arm64.exe'
+Ok (Test-Path -LiteralPath $vigemExe) 'PAD1 stage has drivers\vigembus\ViGEmBus_1.22.0_x64_x86_arm64.exe'
+Ok (@(Get-ChildItem -LiteralPath (Join-Path $StageDir 'drivers\vigembus') -File -ErrorAction SilentlyContinue).Count -eq 1) 'PAD1 drivers\vigembus holds the installer only'
+if (Test-Path -LiteralPath $vigemExe) {
+  Ok ((Get-FileHash -LiteralPath $vigemExe -Algorithm SHA256).Hash -eq '89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A') 'PAD1 ViGEmBus installer SHA-256 = pinned (GitHub v1.22.0 asset, winget manifest)'
+  $vigemSig = Get-AuthenticodeSignature -LiteralPath $vigemExe
+  Ok ($vigemSig.Status -eq 'Valid' -and $vigemSig.SignerCertificate.Thumbprint -eq '1F431092EC96A80B41AB5317F53AC02EA6F9B89B') "PAD1 ViGEmBus installer signature Valid, signer thumbprint pinned ($($vigemSig.Status))"
+  Ok ($vigemSig.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -eq 'Nefarius Software Solutions e.U.') 'PAD1 ViGEmBus signer name'
+}
+$helperPins = [IO.File]::ReadAllText((Join-Path $pkg 'arbs-h-setup.ps1'))
+Ok ($helperPins.Contains("'89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A'") -and $helperPins.Contains("'1F431092EC96A80B41AB5317F53AC02EA6F9B89B'")) 'PAD1 helper pins the same SHA-256 and signer'
+$vigemLic = Join-Path $pkg 'licenses\ViGEmBus-LICENSE.txt'
+Ok ((Test-Path -LiteralPath $vigemLic) -and [IO.File]::ReadAllText($vigemLic).StartsWith('BSD 3-Clause License') -and [IO.File]::ReadAllText($vigemLic).Contains('Nefarius Software Solutions e.U.')) 'PAD1 installer carries the ViGEmBus BSD-3 text'
+Ok ($noticeText.Contains('https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0') -and $noticeText.Contains('89220a7865076b342892f98865f3499fb7c4cfd673159e89d352c360fd014c6a') -and $noticeText.Contains('BSD 3-Clause')) 'PAD1 NOTICE names the ViGEmBus source, SHA-256 and license'
+Ok ($iss.Contains("PlanValue('vigembus_present') <> '1'") -and $iss.Contains('OptPage.Values[IdxVigem] := True') -and $iss.Contains("' -InstallVigem'")) 'PAD1 iss: ViGEmBus option only when missing, checked by default'
+Ok (-not ($helperPins -match '(?i)(Remove|Uninstall)[^\r\n]*ViGEm|msiexec')) 'PAD1 helper never removes ViGEmBus'
+Ok (([IO.File]::ReadAllText((Join-Path $pkg 'sunshine.conf'))) -match '(?m)^gamepad = arbs_auto\r?$') 'PAD1 new-install template gamepad = arbs_auto'
 
 Ok (Test-Path -LiteralPath $SetupExe) 'setup.exe exists'
 $shaFile = "$SetupExe.sha256"

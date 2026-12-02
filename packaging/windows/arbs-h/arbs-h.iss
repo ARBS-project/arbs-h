@@ -74,7 +74,8 @@ Source: "{#SrcRoot}\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: 
 Source: "{#SrcRoot}\NOTICE"; DestDir: "{app}"; DestName: "NOTICE.txt"; Flags: ignoreversion
 Source: "{#SrcRoot}\NOTICE-ARBS.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcRoot}\README.upstream.md"; DestDir: "{app}"; Flags: ignoreversion
-; R1b (R-02): license texts for the bundled SudoVDA driver.
+; R1b (R-02): license texts for the bundled SudoVDA driver. 0.3.5 (PAD1): plus ViGEmBus-LICENSE.txt (BSD-3).
+; The ViGEmBus 1.22.0 installer itself comes with the stage (drivers\vigembus, arbs-h-vigembus-stage.ps1 checks it).
 Source: "licenses\*.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "sunshine.conf"; DestDir: "{app}\config-template"; Flags: ignoreversion
 Source: "arbs-h-setup.ps1"; DestDir: "{app}\tools\arbs-h"; Flags: ignoreversion
@@ -105,7 +106,7 @@ const
 
 var
   OptPage: TInputOptionWizardPage;
-  IdxStop, IdxMigrate, IdxUsbip, IdxSudo: Integer;
+  IdxStop, IdxMigrate, IdxUsbip, IdxSudo, IdxVigem: Integer;
   PlanKeys, PlanVals: TArrayOfString;
   PlanOk, IsUpgrade, KeepConfig, RestoreVibe: Boolean;
   ServiceWasRunning, PostInstallRan: Boolean;
@@ -195,6 +196,7 @@ begin
   IdxMigrate := -1;
   IdxUsbip := -1;
   IdxSudo := -1;
+  IdxVigem := -1;
   ExtractTemporaryFile(HelperName);
   PlanFile := ExpandConstant('{tmp}\arbs-h-plan.txt');
   RunHelper(ExpandConstant('{tmp}\') + HelperName, '-Action plan -PlanOut "' + PlanFile + '"');
@@ -227,6 +229,13 @@ begin
     IdxUsbip := OptPage.Add('빠진 드라이버 설치: usbip-win2 (가상 DualSense)');
   if PlanValue('sudovda_present') <> '1' then
     IdxSudo := OptPage.Add('빠진 드라이버 설치: SudoVDA (가상 디스플레이 - 인증서를 컴퓨터 신뢰 저장소에 추가함)');
+  // 0.3.5 (PAD1, EA-PAD1-R-03): checked by default; offered on new installs and updates while ViGEmBus is missing.
+  if PlanValue('vigembus_present') <> '1' then
+  begin
+    IdxVigem := OptPage.Add('Xbox 가상 패드 드라이버(ViGEmBus 1.22.0) 설치 - APEX가 아닌 패드를 Xbox 패드로 연결. ' +
+      '개발이 끝난 드라이버이며 Windows 앱 목록에서 제거할 수 있음');
+    OptPage.Values[IdxVigem] := True;
+  end;
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -345,6 +354,8 @@ begin
     Args := Args + ' -InstallUsbip';
   if OptChecked(IdxSudo) then
     Args := Args + ' -InstallSudoVda';
+  if OptChecked(IdxVigem) then
+    Args := Args + ' -InstallVigem';
   Code := RunHelper(ExpandConstant('{app}\tools\arbs-h\') + HelperName, Args);
   LoadKeyValues(ResFile, RK, RV);
   case Code of
@@ -367,6 +378,10 @@ begin
       Msg := '설치 후 설정 단계가 실패했습니다: ' + Reason;
     end;
   end;
+  // 0.3.5 (PAD1): a refused or failed ViGEmBus install does not fail the ARBS-H install (rc stays as it is).
+  if Pos('install-', ValueOf(RK, RV, 'vigembus')) = 1 then
+    Msg := Msg + #13#10#13#10 + 'Xbox 가상 패드 드라이버(ViGEmBus)는 설치하지 못했습니다. ARBS-H는 그대로 쓸 수 있고, ' +
+      'APEX가 아닌 패드는 DualSense로 연결됩니다. 웹 UI의 ARBS 컨트롤러 화면에 설치 안내가 있습니다.';
   Msg := Msg + #13#10#13#10 + '로그: ' + LogDir;
   for I := 0 to GetArrayLength(RK) - 1 do
     Msg := Msg + #13#10 + RK[I] + ' = ' + RV[I];

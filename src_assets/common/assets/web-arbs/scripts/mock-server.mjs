@@ -36,6 +36,8 @@ const initial = () => ({
   },
   session: { activeSessions: 1, appRunning: true, appName: 'Desktop', paused: false, lastEncoderProbeFailed: false, status: true },
   golden: { exists: false },
+  // PAD1 (0.3.5): GET /api/health/vigem (Xbox virtual pad driver state on the controller page). null = answer 404.
+  vigem: { installed: true, required: false, vhf_available: false, xbox_driver: true },
   // NET2: what the diagnostics API reports besides the config file (listeners, UPnP result, this PC's addresses).
   net: {
     listeners: { nvhttp_http: 'ok', nvhttp_https: 'ok', confighttp: 'ok', rtsp: 'ok', stream: 'ok' },
@@ -116,7 +118,7 @@ function restorable(apps) {
 }
 
 const LOG = [
-  '[2026-11-25 10:00:00.001]: Info: ARBS-H 0.3.4 (based on Vibepollo 2.18.9)',
+  '[2026-11-25 10:00:00.001]: Info: ARBS-H 0.3.5 (based on Vibepollo 2.18.9)',
   '[2026-11-25 10:00:00.120]: Info: Gamepad: usbip_ds5 (DualSense)',
   '[2026-11-25 10:00:01.500]: Warning: Display helper: snapshot missing',
   '[2026-11-25 10:00:02.010]: Info: Configuration UI available at [https://localhost:47990]',
@@ -204,7 +206,7 @@ const server = createServer(async (req, res) => {
   if (p === '/api/metadata')
     return json(res, {
       status: true,
-      version: '0.3.4',
+      version: '0.3.5',
       platform: 'windows',
       architecture: 'x86_64',
       branch: 'arbs-h',
@@ -214,6 +216,7 @@ const server = createServer(async (req, res) => {
       virtual_display_driver: { configured: 'vibeshine', active: 'vibeshine', status: 'ok', status_code: 0 },
     });
   if (p === '/api/session/status') return json(res, state.session);
+  if (p === '/api/health/vigem') return state.vigem ? json(res, state.vigem) : json(res, { status: false }, 404);
   if (p === '/api/host/stats') return json(res, { cpu_percent: 23, gpu_percent: 41, gpu_encoder_percent: 37, ram_percent: 48 });
   if (p === '/api/history/sessions/active')
     return json(res, {
@@ -262,7 +265,7 @@ const server = createServer(async (req, res) => {
   }
   if (p === '/api/config' && m === 'GET') {
     if (state.configReadFail) return json(res, { status: false, error: 'mock: config read fails' }, 500);
-    return json(res, { status: true, platform: 'windows', version: '0.3.4', ...state.config });
+    return json(res, { status: true, platform: 'windows', version: '0.3.5', ...state.config });
   }
   if (p === '/api/config' && m === 'PATCH') {
     const patch = await body(req);

@@ -1263,6 +1263,11 @@ namespace confighttp {
       out["installed"] = installed;
       // ViGEmBus is only a requirement when nothing else can provide a virtual controller.
       out["required"] = is_vigem_required();
+      // ARBS-H 0.3.5 (PAD1): "Xbox virtual pad driver: installed / not installed" on the ARBS WebUI controller page.
+      // Either ViGEmBus or the Vibepollo virtual gamepad driver lets gamepad = arbs_auto make Xbox pads. Local checks only.
+      const bool vhf_available = platf::is_virtual_gamepad_driver_available();
+      out["vhf_available"] = vhf_available;
+      out["xbox_driver"] = installed || vhf_available;
       if (!version.empty()) {
         out["version"] = version;
       }

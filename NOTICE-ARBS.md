@@ -62,6 +62,53 @@ The installer carries the exact statement and the full MS-PL text in its `licens
 script. Source: https://github.com/nefarius/nefcon (release https://github.com/nefarius/nefcon/releases/tag/v1.14.0).
 License: MIT, full text in `licenses\nefcon-LICENSE.txt` in the installer.
 
+## Bundled driver installer: ViGEmBus (0.3.5)
+
+The installer bundles the ViGEmBus 1.22.0 setup program (`drivers\vigembus\ViGEmBus_1.22.0_x64_x86_arm64.exe`) and runs it
+silently only when ViGEmBus is missing and the setup option "Xbox virtual pad driver (ViGEmBus)" is checked. ARBS-H never
+removes it (other programs use it too); it can be removed from the Windows apps list ("ViGEm Bus Driver").
+
+- Project: https://github.com/nefarius/ViGEmBus (Nefarius Software Solutions e.U.), archived; 1.22.0 is its last release
+  and development has ended (https://docs.nefarius.at/projects/ViGEm/End-of-Life/).
+- Binary origin: the release asset of https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0 (tag commit `d986e1d9`),
+  used unchanged (no rebuild, no edit). SHA-256 `89220a7865076b342892f98865f3499fb7c4cfd673159e89d352c360fd014c6a`
+  (same as the winget manifest `ViGEm.ViGEmBus` 1.22.0), Authenticode signer "Nefarius Software Solutions e.U." (DigiCert,
+  SHA-1 thumbprint `1F431092EC96A80B41AB5317F53AC02EA6F9B89B`). Both are checked when the ARBS-H installer is built and
+  again before the file runs.
+- License: BSD 3-Clause, full text below and in `licenses\ViGEmBus-LICENSE.txt` in the installer.
+
+```
+BSD 3-Clause License
+
+Copyright (c) 2016-2020, Nefarius Software Solutions e.U.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ## Obligations when distributing (GPL-3.0)
 
 Provide the complete corresponding source under the same license (this repository and the build patch/scripts), keep

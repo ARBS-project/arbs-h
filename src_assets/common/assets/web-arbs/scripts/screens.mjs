@@ -284,7 +284,8 @@ try {
 
     await shot(page, `H-controller-usbip_ds5-${theme}`, '/arbs/controller', (p) => p.locator('details[data-advanced]').evaluate((d) => (d.open = true)));
     const values = await page.$$eval('[data-setting="gamepad"] option', (os) => os.map((o) => o.value));
-    check(`${theme}: gamepad list = usbip_ds5, auto`, JSON.stringify(values) === JSON.stringify(['usbip_ds5', 'auto']), JSON.stringify(values));
+    // 0.3.5 (PAD1): "ARBS 자동(권장)" first.
+    check(`${theme}: gamepad list = arbs_auto, usbip_ds5, auto`, JSON.stringify(values) === JSON.stringify(['arbs_auto', 'usbip_ds5', 'auto']), JSON.stringify(values));
     const triggers = await page.$$eval('[data-setting="arbs_trigger_status"] option', (os) => os.map((o) => o.value));
     check(`${theme}: trigger options = h2b only`, JSON.stringify(triggers) === JSON.stringify(['h2b']), JSON.stringify(triggers));
     check(`${theme}: no hidden-value warning for usbip_ds5`, !(await page.isVisible('[data-gamepad-warning]')));
@@ -292,14 +293,14 @@ try {
     await mock({ config: { gamepad: 'vhf_xbox', arbs_trigger_status: 'enabled' } });
     await shot(page, `H-controller-hidden-vhf_xbox-enabled-${theme}`, '/arbs/controller');
     const hidden = await page.$$eval('[data-setting="gamepad"] option', (os) => os.map((o) => [o.value, o.dataset.hiddenValue ?? '']));
-    check(`${theme}: hidden current value shown at the end`, JSON.stringify(hidden) === JSON.stringify([['usbip_ds5', ''], ['auto', ''], ['vhf_xbox', 'true']]), JSON.stringify(hidden));
+    check(`${theme}: hidden current value shown at the end`, JSON.stringify(hidden) === JSON.stringify([['arbs_auto', ''], ['usbip_ds5', ''], ['auto', ''], ['vhf_xbox', 'true']]), JSON.stringify(hidden));
     check(`${theme}: hidden value selected as is`, (await page.inputValue('[data-setting="gamepad"]')) === 'vhf_xbox');
     check(
       `${theme}: hidden value warning text`,
-      (await page.textContent('[data-gamepad-warning]'))?.trim() === '아직 ARBS에서 확인되지 않은 종류입니다. ARBS에는 DualSense(usbip_ds5)를 권장합니다.',
+      (await page.textContent('[data-gamepad-warning]'))?.trim() === '아직 ARBS에서 확인되지 않은 종류입니다. ARBS에는 ARBS 자동(arbs_auto)을 권장합니다.',
     );
     check(`${theme}: vhf_xbox disables trigger status`, await page.isDisabled('[data-setting="arbs_trigger_status"]'));
-    check(`${theme}: vhf_xbox reason text`, (await page.textContent('#reason-ds'))?.includes('DualSense로 연결될 때만 적용됩니다(usbip_ds5 권장)'));
+    check(`${theme}: vhf_xbox reason text`, (await page.textContent('#reason-ds'))?.includes('DualSense로 연결될 때만 적용됩니다(ARBS 자동 또는 DualSense만)'));
     check(`${theme}: enabled shown with h2b note`, (await page.inputValue('[data-setting="arbs_trigger_status"]')) === 'enabled' && (await page.isVisible('[data-trigger-help] [data-swap="enabled"]')));
     check(
       `${theme}: nothing changed by showing a hidden value`,
@@ -316,6 +317,28 @@ try {
     await page.waitForSelector('.page');
     await page.waitForTimeout(300);
     check(`${theme}: auto keeps trigger status and gain usable`, !(await page.isDisabled('[data-setting="arbs_trigger_status"]')) && !(await page.isDisabled('[data-setting="dualsense_haptics_gain"]')));
+
+    // 0.3.5 (PAD1): arbs_auto (rule A keeps trigger status and gain), Xbox virtual pad driver state and guidance.
+    await mock({ config: { gamepad: 'arbs_auto' }, vigem: { installed: true, required: false, vhf_available: false, xbox_driver: true } });
+    await shot(page, `PAD1-controller-arbs_auto-driver-installed-${theme}`, '/arbs/controller');
+    check(`${theme}: PAD1 arbs_auto selected, no hidden-value warning`, (await page.inputValue('[data-setting="gamepad"]')) === 'arbs_auto' && !(await page.isVisible('[data-gamepad-warning]')));
+    check(`${theme}: PAD1 arbs_auto keeps trigger status and gain usable`, !(await page.isDisabled('[data-setting="arbs_trigger_status"]')) && !(await page.isDisabled('[data-setting="dualsense_haptics_gain"]')));
+    check(`${theme}: PAD1 driver installed text`, (await page.textContent('[data-xbox-driver-state]'))?.trim() === '설치됨' && !(await page.isVisible('[data-xbox-driver-missing]')));
+    await mock({ vigem: { installed: false, required: false, vhf_available: false, xbox_driver: false } });
+    await shot(page, `PAD1-controller-driver-missing-${theme}`, '/arbs/controller');
+    check(`${theme}: PAD1 driver missing text + guidance`, (await page.textContent('[data-xbox-driver-state]'))?.trim() === '없음' && (await page.isVisible('[data-xbox-driver-missing]')));
+    check(
+      `${theme}: PAD1 guidance links the official release page (plain link, new tab)`,
+      (await page.getAttribute('[data-xbox-driver-link]', 'href')) === 'https://github.com/nefarius/ViGEmBus/releases' &&
+        (await page.getAttribute('[data-xbox-driver-link]', 'target')) === '_blank',
+    );
+    check(`${theme}: PAD1 end-of-development line`, (await page.textContent('[data-xbox-driver-missing]'))?.includes('개발이 끝난 드라이버'));
+    check(`${theme}: PAD1 showing the driver state changes nothing`, await page.isDisabled('[data-save="controller_basic"]'));
+    await mock({ vigem: null });
+    await page.goto(`${base}/arbs/controller`);
+    await page.waitForSelector('.page');
+    await page.waitForTimeout(300);
+    check(`${theme}: PAD1 no answer = could not check, no guidance box`, (await page.textContent('[data-xbox-driver-state]'))?.trim() === '확인하지 못했습니다' && !(await page.isVisible('[data-xbox-driver-missing]')));
 
     await mock({ reset: true });
     await shot(page, `H-apps-defaults-${theme}`, '/arbs/apps', (p) => p.locator('details.details').evaluate((d) => (d.open = true)));

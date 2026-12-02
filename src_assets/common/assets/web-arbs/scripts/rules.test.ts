@@ -56,8 +56,9 @@ test('R6 gamepad input off; R7 (H021 plan A) trigger status and gain only where 
   assert.equal(controllerOffReason({ controller: false, gamepad: 'usbip_ds5' }), 'reason.controller_off');
   assert.equal(dualSenseReason({ controller: false, gamepad: 'usbip_ds5' }), 'reason.controller_off');
   // EA-H021-R-03: usbip DualSense is built for these (APEX = PlayStation pad + usbip-win2).
-  assert.deepEqual([...DUALSENSE_GAMEPADS], ['usbip_ds5', 'auto', 'vhf', 'vhf_ds5', 'vhf_steam']);
-  for (const gamepad of ['usbip_ds5', 'auto', 'vhf', 'vhf_ds5', 'vhf_steam']) {
+  // 0.3.5 (PAD1): arbs_auto makes the usbip DualSense for the APEX (rule A includes it).
+  assert.deepEqual([...DUALSENSE_GAMEPADS], ['arbs_auto', 'usbip_ds5', 'auto', 'vhf', 'vhf_ds5', 'vhf_steam']);
+  for (const gamepad of ['arbs_auto', 'usbip_ds5', 'auto', 'vhf', 'vhf_ds5', 'vhf_steam']) {
     assert.equal(makesDualSense(gamepad), true, gamepad);
     assert.equal(dualSenseReason({ controller: true, gamepad }), null, gamepad);
   }

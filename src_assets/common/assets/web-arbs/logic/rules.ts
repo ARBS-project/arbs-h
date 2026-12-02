@@ -7,7 +7,8 @@ import { effectiveGamepad } from './config.ts';
 
 export type Reason = string | null;
 
-export const ARBS_GAMEPAD = 'usbip_ds5';
+/** 0.3.5 (PAD1): the recommended gamepad type (new installs get it from the sunshine.conf template). */
+export const ARBS_GAMEPAD = 'arbs_auto';
 
 /** R1: not signed in or no administrator account yet. */
 export function authReason(auth: { credentials_configured: boolean; login_required: boolean }): Reason {
@@ -62,8 +63,9 @@ export function controllerOffReason(state: ControllerState): Reason {
  * an APEX (reported as a PlayStation pad) when usbip-win2 is installed, so arbs_trigger_status and
  * the HD haptics gain apply (src/platform/windows/dualsense_usbip_gamepad_policy.h:24-26,
  * vhf_gamepad_policy.cpp:70-119; docs/analysis/H021.md §1-1). Exact server names (lower case).
+ * 0.3.5 (PAD1): arbs_auto makes the usbip DualSense for the APEX / PlayStation pads (src/arbs_auto_gamepad.h).
  */
-export const DUALSENSE_GAMEPADS: readonly string[] = ['usbip_ds5', 'auto', 'vhf', 'vhf_ds5', 'vhf_steam'];
+export const DUALSENSE_GAMEPADS: readonly string[] = ['arbs_auto', 'usbip_ds5', 'auto', 'vhf', 'vhf_ds5', 'vhf_steam'];
 
 export function makesDualSense(gamepad: string): boolean {
   return DUALSENSE_GAMEPADS.includes(gamepad);
@@ -80,6 +82,8 @@ export function dualSenseReason(state: ControllerState): Reason {
 /**
  * Per-app "DualSense HD haptics" (H-APP-22) makes a DualSense for that app whatever the gamepad
  * type is (policy.h:24 application_requested, process.cpp:2444-2450), so only R6 applies.
+ * 0.3.5 (PAD1): under arbs_auto it only matters for the APEX / PlayStation pads (already a DualSense there);
+ * other pads stay Xbox pads. The switch itself stays usable (the help text says so).
  */
 export function appHapticsReason(state: ControllerState): Reason {
   return controllerOffReason(state);
