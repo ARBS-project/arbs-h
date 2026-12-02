@@ -141,6 +141,9 @@ namespace arbs::attempt {
     unknown,  ///< not used or not reached
     ready,  ///< target found, display settings applied to it
     skipped,  ///< target identity not ready: settings skipped, the existing display was captured
+    /// 0.3.4 (H034 D3): settings sent to the virtual display, but after the APPLY its mode is not the requested one
+    /// (diagnostics only: nothing is removed, retried or moved to a physical display).
+    mode_differs,
   };
 
   constexpr std::string_view to_string(virtual_display_e state) {
@@ -149,6 +152,8 @@ namespace arbs::attempt {
         return "ready";
       case virtual_display_e::skipped:
         return "skipped";
+      case virtual_display_e::mode_differs:
+        return "mode_differs";
       case virtual_display_e::unknown:
         break;
     }
@@ -202,7 +207,7 @@ namespace arbs::attempt {
 
   /// P1 plan A: the stream does not use the requested size (both known and different), or the virtual display was skipped.
   inline bool display_differs(const state_t &state) {
-    if (state.virtual_display == virtual_display_e::skipped) {
+    if (state.virtual_display == virtual_display_e::skipped || state.virtual_display == virtual_display_e::mode_differs) {
       return true;
     }
     return state.requested_width > 0 && state.capture_width > 0 &&
@@ -220,6 +225,8 @@ namespace arbs::attempt {
                       ", capturing " + std::to_string(state.capture_width) + "x" + std::to_string(state.capture_height);
     if (state.virtual_display == virtual_display_e::skipped) {
       out += " (virtual display not ready: display settings were skipped and the existing display is captured)";
+    } else if (state.virtual_display == virtual_display_e::mode_differs) {
+      out += " (virtual display found, but its mode was not the requested one after the display settings were applied)";
     }
     return out;
   }

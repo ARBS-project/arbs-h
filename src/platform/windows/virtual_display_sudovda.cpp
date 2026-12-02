@@ -172,6 +172,21 @@ namespace VDISPLAY_SUDOVDA {
     bool allow_reinstall = true,
     bool allow_driver_recovery = true);
   static bool start_ping_thread_impl(std::function<void()> fail_cb, std::stop_token stop_token);
+  // ARBS-H 0.3.4 (H034 D1): every reopen of the driver handle restarts the watchdog ping (virtual_display_policy.h).
+  struct driver_reopen_request_t {
+    VDISPLAY::policy::driver_reopen_path_e path;
+    RestartCooldownBehavior cooldown = RestartCooldownBehavior::wait;
+    std::stop_token open_stop_token {};
+    bool allow_reinstall = true;
+    bool allow_driver_recovery = true;
+    /// Lifetime of the restarted ping thread. Unbound ({}) everywhere except recovery, which keeps its own token
+    /// as before 0.3.4: the ping thread is shared by every client's display and must outlive one operation.
+    std::stop_token ping_stop_token {};
+    std::function<bool()> aborted {};
+  };
+  static VDISPLAY::policy::driver_reopen_result_e reopen_driver_and_rearm_watchdog(
+    const driver_reopen_request_t &request,
+    DRIVER_STATUS *open_status = nullptr);
   static std::optional<VirtualDisplayCreationResult> create_virtual_display_with_stop(
     const char *s_client_uid,
     const char *s_client_name,
@@ -2720,40 +2735,46 @@ namespace VDISPLAY_SUDOVDA {
         DRIVER_STATUS::UNKNOWN,
         VDISPLAY::DRIVER_SELECTION::UNKNOWN
       );
-      if (!ensure_driver_is_ready_impl(RestartCooldownBehavior::skip, stop_token, false)) {
-        BOOST_LOG(warning) << "Virtual display recovery: driver not ready for " << state.describe_target();
-        return false;
-      }
-      if (monitor_should_abort(state, stop_token)) {
-        return false;
-      }
-
-      open_vdisplay_device_with_status(stop_token, false);
-      const auto driver_status = proc::vDisplayDriverStatus.load(std::memory_order_acquire);
-      if (driver_status != DRIVER_STATUS::OK) {
-        BOOST_LOG(warning) << "Virtual display recovery: failed to reopen driver (status="
-                           << static_cast<int>(driver_status) << ") for "
-                           << state.describe_target();
-        return false;
-      }
-      if (monitor_should_abort(state, stop_token)) {
-        return false;
-      }
-
       // Restart the watchdog ping thread with the new driver handle.
       // The old ping thread is still feeding a stale duplicated handle;
       // startPingThread stops it and duplicates the freshly opened handle.
-      if (auto watchdog_fail_cb = copy_watchdog_fail_cb(); watchdog_fail_cb) {
-        if (!start_ping_thread_impl(std::move(watchdog_fail_cb), stop_token)) {
+      // ARBS-H 0.3.4 (H034 D1): the same steps now run through reopen_driver_and_rearm_watchdog (also used by the
+      // create retry and the remove paths); recovery keeps its order, abort checks, cooldown and stop token.
+      DRIVER_STATUS reopen_status = DRIVER_STATUS::UNKNOWN;
+      const auto reopen = reopen_driver_and_rearm_watchdog(
+        {
+          .path = VDISPLAY::policy::driver_reopen_path_e::recovery,
+          .cooldown = RestartCooldownBehavior::skip,
+          .open_stop_token = stop_token,
+          .allow_reinstall = false,
+          .allow_driver_recovery = true,
+          .ping_stop_token = stop_token,
+          .aborted = [&]() {
+            return monitor_should_abort(state, stop_token);
+          },
+        },
+        &reopen_status
+      );
+      switch (reopen) {
+        case VDISPLAY::policy::driver_reopen_result_e::driver_not_ready:
+          BOOST_LOG(warning) << "Virtual display recovery: driver not ready for " << state.describe_target();
+          return false;
+        case VDISPLAY::policy::driver_reopen_result_e::open_failed:
+          BOOST_LOG(warning) << "Virtual display recovery: failed to reopen driver (status="
+                             << static_cast<int>(reopen_status) << ") for "
+                             << state.describe_target();
+          return false;
+        case VDISPLAY::policy::driver_reopen_result_e::aborted:
+          return false;
+        case VDISPLAY::policy::driver_reopen_result_e::ping_restart_failed:
           BOOST_LOG(warning) << "Virtual display recovery: failed to restart watchdog ping thread for "
                              << state.describe_target();
-        }
-      }
-      if (monitor_should_abort(state, stop_token)) {
-        return false;
+          break;
+        case VDISPLAY::policy::driver_reopen_result_e::ping_restarted:
+        case VDISPLAY::policy::driver_reopen_result_e::no_watchdog_callback:
+          break;
       }
 
-      setWatchdogFeedingEnabled(true);
       auto recreation = create_virtual_display_with_stop(
         state.params.client_uid.c_str(),
         state.params.client_name.c_str(),
@@ -3519,6 +3540,9 @@ namespace VDISPLAY_SUDOVDA {
     VIRTUAL_DISPLAY_GET_WATCHDOG_OUT watchdogOut;
     if (GetWatchdogTimeout(ping_handle, watchdogOut)) {
       printf("[SUDOVDA] Watchdog: Timeout %d, Countdown %d\n", watchdogOut.Timeout, watchdogOut.Countdown);
+      // ARBS-H 0.3.4 (H034 D1): the driver timeout was printf-only; the service log shows it now (diagnostics).
+      BOOST_LOG(info) << "SudoVDA watchdog ping thread starting (driver timeout=" << watchdogOut.Timeout
+                      << " s, countdown=" << watchdogOut.Countdown << ").";
     } else {
       printf("[SUDOVDA] Watchdog fetch failed!\n");
       CloseHandle(ping_handle);
@@ -3628,6 +3652,75 @@ namespace VDISPLAY_SUDOVDA {
       g_watchdog_grace_deadline_ns.store(steady_ticks_from_time(deadline), std::memory_order_release);
     }
     g_watchdog_feed_requested.store(enable, std::memory_order_release);
+  }
+
+  // ARBS-H 0.3.4 (H034 D1): the one way to reopen the driver handle. The steps (close, ensure ready, open, restart
+  // the ping thread with the saved watchdog callback, feeding as before / on) are VDISPLAY::policy::
+  // reopen_driver_and_rearm_watchdog so the order is unit tested; this function binds them to the driver.
+  static VDISPLAY::policy::driver_reopen_result_e reopen_driver_and_rearm_watchdog(
+    const driver_reopen_request_t &request,
+    DRIVER_STATUS *open_status) {
+    std::lock_guard<std::recursive_mutex> operation_lock(g_virtual_display_operation_mutex);
+    std::function<void()> watchdog_fail_cb;
+    const VDISPLAY::policy::driver_reopen_ops_t ops {
+      .feeding_enabled = []() {
+        return g_watchdog_feed_requested.load(std::memory_order_acquire);
+      },
+      .close = []() {
+        closeVDisplayDevice();
+      },
+      .ensure_ready = [&]() {
+        return ensure_driver_is_ready_impl(request.cooldown, request.open_stop_token, request.allow_reinstall);
+      },
+      .open = [&]() {
+        const auto status = open_vdisplay_device_with_status(
+          request.open_stop_token,
+          request.allow_reinstall,
+          request.allow_driver_recovery
+        );
+        if (open_status) {
+          *open_status = status;
+        }
+        return status == DRIVER_STATUS::OK;
+      },
+      .aborted = request.aborted,
+      .has_watchdog_callback = [&]() {
+        watchdog_fail_cb = copy_watchdog_fail_cb();
+        return static_cast<bool>(watchdog_fail_cb);
+      },
+      .start_ping = [&]() {
+        return start_ping_thread_impl(std::move(watchdog_fail_cb), request.ping_stop_token);
+      },
+      .enable_feeding = []() {
+        setWatchdogFeedingEnabled(true);
+      },
+    };
+    const auto result = VDISPLAY::policy::reopen_driver_and_rearm_watchdog(
+      VDISPLAY::policy::driver_reopen_plan(request.path),
+      ops
+    );
+    if (request.path != VDISPLAY::policy::driver_reopen_path_e::recovery) {
+      const char *path_name =
+        request.path == VDISPLAY::policy::driver_reopen_path_e::create_retry ? "creation retry" : "removal";
+      switch (result) {
+        case VDISPLAY::policy::driver_reopen_result_e::ping_restarted:
+          BOOST_LOG(info) << "SudoVDA driver handle reopened for " << path_name << "; watchdog ping thread restarted.";
+          break;
+        case VDISPLAY::policy::driver_reopen_result_e::ping_restart_failed:
+          BOOST_LOG(warning) << "SudoVDA driver handle reopened for " << path_name
+                             << ", but the watchdog ping thread could not be restarted.";
+          break;
+        case VDISPLAY::policy::driver_reopen_result_e::no_watchdog_callback:
+          BOOST_LOG(info) << "SudoVDA driver handle reopened for " << path_name
+                          << " (no watchdog callback saved yet; nothing to restart).";
+          break;
+        case VDISPLAY::policy::driver_reopen_result_e::aborted:
+        case VDISPLAY::policy::driver_reopen_result_e::driver_not_ready:
+        case VDISPLAY::policy::driver_reopen_result_e::open_failed:
+          break;
+      }
+    }
+    return result;
   }
 
   bool setRenderAdapterByLuid(
@@ -3856,6 +3949,54 @@ namespace VDISPLAY_SUDOVDA {
       std::optional<std::wstring> monitor_device_path;
     };
 
+    // ARBS-H 0.3.4 (H034 D2): enumerated devices -> pure identity candidates (virtual_display_policy.h).
+    std::vector<VDISPLAY::policy::identity_candidate_t> identity_candidates(const display_device::EnumeratedDeviceList &devices) {
+      std::vector<VDISPLAY::policy::identity_candidate_t> candidates;
+      candidates.reserve(devices.size());
+      for (const auto &device : devices) {
+        VDISPLAY::policy::identity_candidate_t candidate;
+        candidate.is_virtual = is_virtual_display_device(device);
+        candidate.device_id = device.m_device_id;
+        candidate.monitor_device_path = device.m_monitor_device_path;
+        if (!device.m_display_name.empty()) {
+          candidate.display_name = normalize_display_name(device.m_display_name);
+          if (candidate.display_name.empty()) {
+            candidate.display_name = device.m_display_name;
+          }
+        }
+        candidate.has_mode = device.m_info.has_value();
+        if (device.m_info) {
+          candidate.width = device.m_info->m_resolution.m_width;
+          candidate.height = device.m_info->m_resolution.m_height;
+        }
+        candidates.push_back(std::move(candidate));
+      }
+      return candidates;
+    }
+
+    exact_virtual_display_identity_t identity_from_device(const display_device::EnumeratedDevice &device) {
+      return exact_virtual_display_identity_t {
+        .device_id = device.m_device_id,
+        .display_name = platf::from_utf8(device.m_display_name),
+        .monitor_device_path = device.m_monitor_device_path.empty() ?
+                                 std::nullopt :
+                                 std::make_optional(platf::from_utf8(device.m_monitor_device_path)),
+      };
+    }
+
+    void log_identity_mode(
+      const VDISPLAY::policy::identity_selection_t &selection,
+      const uint32_t width,
+      const uint32_t height,
+      const char *context
+    ) {
+      if (selection.mode_apply_needed(width, height)) {
+        BOOST_LOG(info) << "SudoVDA identity found (" << context << ") at the mode Windows remembered, "
+                        << selection.current_width << 'x' << selection.current_height << "; the display settings "
+                        << "will apply the requested " << width << 'x' << height << '.';
+      }
+    }
+
     std::optional<exact_virtual_display_identity_t> wait_for_exact_active_device_id(
       const std::string &expected_device_id,
       const uint32_t width,
@@ -3875,33 +4016,18 @@ namespace VDISPLAY_SUDOVDA {
             display_device::DeviceEnumerationDetail::Minimal
           );
         if (devices) {
-          const display_device::EnumeratedDevice *exact_match = nullptr;
-          for (const auto &device : *devices) {
-            if (!is_virtual_display_device(device) ||
-                device.m_device_id.empty() ||
-                !equals_ci(device.m_device_id, expected_device_id)) {
-              continue;
-            }
-            if (exact_match) {
-              BOOST_LOG(error) << "Exact SudoVDA device identity is ambiguous: device_id='"
-                               << expected_device_id << "'.";
-              return std::nullopt;
-            }
-            exact_match = &device;
+          // ARBS-H 0.3.4 (H034 D2): same device id = same identity, whatever mode Windows remembered for it; the
+          // session APPLY sets the requested mode (was: the mode had to equal the request within 2 s, else remove).
+          const auto candidates = identity_candidates(*devices);
+          const auto selection = VDISPLAY::policy::select_exact_device_identity(candidates, expected_device_id);
+          if (selection.outcome == VDISPLAY::policy::identity_selection_e::ambiguous) {
+            BOOST_LOG(error) << "Exact SudoVDA device identity is ambiguous: device_id='"
+                             << expected_device_id << "'.";
+            return std::nullopt;
           }
-
-          if (exact_match &&
-              exact_match->m_info &&
-              !exact_match->m_display_name.empty() &&
-              exact_match->m_info->m_resolution.m_width == width &&
-              exact_match->m_info->m_resolution.m_height == height) {
-            return exact_virtual_display_identity_t {
-              .device_id = exact_match->m_device_id,
-              .display_name = platf::from_utf8(exact_match->m_display_name),
-              .monitor_device_path = exact_match->m_monitor_device_path.empty() ?
-                                       std::nullopt :
-                                       std::make_optional(platf::from_utf8(exact_match->m_monitor_device_path)),
-            };
+          if (selection.outcome == VDISPLAY::policy::identity_selection_e::found) {
+            log_identity_mode(selection, width, height, "reuse");
+            return identity_from_device((*devices)[selection.index]);
           }
         }
 
@@ -3964,50 +4090,24 @@ namespace VDISPLAY_SUDOVDA {
               display_device::DeviceEnumerationDetail::Minimal
             );
           if (devices) {
-            const display_device::EnumeratedDevice *exact_match = nullptr;
-            for (const auto &device : *devices) {
-              if (!is_virtual_display_device(device) || device.m_device_id.empty()) {
-                continue;
-              }
-
-              const bool monitor_path_matches =
-                monitor_path &&
-                !device.m_monitor_device_path.empty() &&
-                equals_ci(device.m_monitor_device_path, *monitor_path);
-              const auto normalized_display_name =
-                device.m_display_name.empty() ?
-                  std::string {} :
-                  normalize_display_name(device.m_display_name);
-              const bool gdi_name_matches =
-                !monitor_path &&
-                !normalized_display_name.empty() &&
-                std::find(gdi_names.begin(), gdi_names.end(), normalized_display_name) != gdi_names.end();
-              if (!monitor_path_matches && !gdi_name_matches) {
-                continue;
-              }
-
-              if (exact_match && !equals_ci(exact_match->m_device_id, device.m_device_id)) {
-                BOOST_LOG(error)
-                  << "AddVirtualDisplay output-bound identity matched multiple SudoVDA devices "
-                  << "(adapter_luid=" << output.AdapterLuid.HighPart << ':'
-                  << output.AdapterLuid.LowPart << ", target_id=" << output.TargetId << ").";
-                return std::nullopt;
-              }
-              exact_match = &device;
+            // ARBS-H 0.3.4 (H034 D2): the device bound to this AddVirtualDisplay output (monitor path, else GDI
+            // name) is the identity; its current mode is reported, not required (was: equal to the request).
+            const auto candidates = identity_candidates(*devices);
+            const auto selection = VDISPLAY::policy::select_output_bound_identity(
+              candidates,
+              monitor_path ? std::optional<std::string_view> {*monitor_path} : std::optional<std::string_view> {},
+              gdi_names
+            );
+            if (selection.outcome == VDISPLAY::policy::identity_selection_e::ambiguous) {
+              BOOST_LOG(error)
+                << "AddVirtualDisplay output-bound identity matched multiple SudoVDA devices "
+                << "(adapter_luid=" << output.AdapterLuid.HighPart << ':'
+                << output.AdapterLuid.LowPart << ", target_id=" << output.TargetId << ").";
+              return std::nullopt;
             }
-
-            if (exact_match &&
-                exact_match->m_info &&
-                !exact_match->m_display_name.empty() &&
-                exact_match->m_info->m_resolution.m_width == width &&
-                exact_match->m_info->m_resolution.m_height == height) {
-              return exact_virtual_display_identity_t {
-                .device_id = exact_match->m_device_id,
-                .display_name = platf::from_utf8(exact_match->m_display_name),
-                .monitor_device_path = exact_match->m_monitor_device_path.empty() ?
-                                         std::nullopt :
-                                         std::make_optional(platf::from_utf8(exact_match->m_monitor_device_path)),
-              };
+            if (selection.outcome == VDISPLAY::policy::identity_selection_e::found) {
+              log_identity_mode(selection, width, height, "new display");
+              return identity_from_device((*devices)[selection.index]);
             }
           }
         }
@@ -4367,7 +4467,8 @@ namespace VDISPLAY_SUDOVDA {
           height,
           stop_token
         );
-      if (!exact_identity) {
+      // G5 (kept in 0.3.4, H034): no proven identity -> remove the display this call created (this GUID only).
+      if (VDISPLAY::policy::rollback_created_display_after_identity_wait(exact_identity.has_value())) {
         if (!stop_token.stop_requested()) {
           printf("[SUDOVDA] Unable to prove the exact active identity of the new virtual display; reverting creation.\n");
         }
@@ -4494,14 +4595,19 @@ namespace VDISPLAY_SUDOVDA {
           return std::nullopt;
         }
 
-        closeVDisplayDevice();
-
-        if (!ensure_driver_is_ready_impl(RestartCooldownBehavior::wait, stop_token, allow_reinstall)) {
+        // ARBS-H 0.3.4 (H034 D1): close -> ready -> reopen -> restart the watchdog ping (was: no ping after reopen,
+        // so the next display was removed by the driver 2-3 s after creation).
+        const auto reopen = reopen_driver_and_rearm_watchdog({
+          .path = VDISPLAY::policy::driver_reopen_path_e::create_retry,
+          .cooldown = RestartCooldownBehavior::wait,
+          .open_stop_token = stop_token,
+          .allow_reinstall = allow_reinstall,
+        });
+        if (reopen == VDISPLAY::policy::driver_reopen_result_e::driver_not_ready) {
           BOOST_LOG(warning) << "Driver recovery failed after virtual display creation failure.";
           return std::nullopt;
         }
-
-        if (open_vdisplay_device_with_status(stop_token, allow_reinstall) != DRIVER_STATUS::OK) {
+        if (!VDISPLAY::policy::driver_reopened(reopen)) {
           BOOST_LOG(warning) << "Failed to re-open SudoVDA driver after recovery.";
           return std::nullopt;
         }
@@ -4605,14 +4711,18 @@ namespace VDISPLAY_SUDOVDA {
         break;
       }
 
-      closeVDisplayDevice();
-
-      if (!ensure_driver_is_ready_impl(RestartCooldownBehavior::wait, stop_token, allow_reinstall)) {
+      // ARBS-H 0.3.4 (H034 D1): same reopen as above, with the watchdog ping restarted.
+      const auto reopen = reopen_driver_and_rearm_watchdog({
+        .path = VDISPLAY::policy::driver_reopen_path_e::create_retry,
+        .cooldown = RestartCooldownBehavior::wait,
+        .open_stop_token = stop_token,
+        .allow_reinstall = allow_reinstall,
+      });
+      if (reopen == VDISPLAY::policy::driver_reopen_result_e::driver_not_ready) {
         BOOST_LOG(warning) << "Driver recovery failed after virtual display vanished.";
         return std::nullopt;
       }
-
-      if (open_vdisplay_device_with_status(stop_token, allow_reinstall) != DRIVER_STATUS::OK) {
+      if (!VDISPLAY::policy::driver_reopened(reopen)) {
         BOOST_LOG(warning) << "Failed to re-open SudoVDA driver after recovery.";
         return std::nullopt;
       }
@@ -4780,9 +4890,17 @@ namespace VDISPLAY_SUDOVDA {
     auto [removed, error_code] = perform_remove();
     if (!removed && !initial_handle_invalid && error_code == ERROR_INVALID_HANDLE) {
       printf("[SUDOVDA] Driver handle became invalid while removing virtual display; retrying.\n");
-      closeVDisplayDevice();
-      if ((!cancel_recovery_monitor || !stop_token.stop_requested()) &&
-          open_vdisplay_device_with_status(reopen_stop_token, allow_reinstall, allow_driver_recovery) == DRIVER_STATUS::OK) {
+      // ARBS-H 0.3.4 (H034 D1): the handle was open before this call, so the watchdog ping thread was running for the
+      // other displays too; the reopen restarts it (was: close + open without ping).
+      if (cancel_recovery_monitor && stop_token.stop_requested()) {
+        closeVDisplayDevice();
+        error_code = ERROR_INVALID_HANDLE;
+      } else if (VDISPLAY::policy::driver_reopened(reopen_driver_and_rearm_watchdog({
+                   .path = VDISPLAY::policy::driver_reopen_path_e::remove_invalid_handle,
+                   .open_stop_token = reopen_stop_token,
+                   .allow_reinstall = allow_reinstall,
+                   .allow_driver_recovery = allow_driver_recovery,
+                 }))) {
         opened_handle = true;
         auto retry_result = perform_remove();
         removed = retry_result.first;

@@ -16,6 +16,7 @@ import CardSave from '@/components/CardSave.vue';
 import { appsFrom } from '@/logic/apps';
 import {
   appChanges,
+  appsForApply,
   BACKUP_VERSION,
   importAppPayload,
   backupFileName,
@@ -130,14 +131,23 @@ async function applyBackup(): Promise<void> {
   if (!pending.value || nothingToApply.value) return;
   backupBusy.value = 'apply';
   try {
+    // EA-H033-R-03 (1): read the host's apps again right before sending, so an existing app keeps its current values
+    // for every field the file does not set (merged, not reset to the server default).
+    // 0.3.4 (H034 D5): read them first; no apps list, or an app shown as "update" missing -> nothing is sent at all.
+    let current: Record<string, unknown>[] = [];
+    if (pendingAppRecords.value.length) {
+      const reread = appsForApply(await apiGet<unknown>('/api/apps'), pendingApps.value);
+      if (!reread) {
+        ui.say(t('backup.apps_reread_failed'), 'error');
+        return;
+      }
+      current = reread;
+    }
     const body = importPatch(pendingSettings.value);
     if (Object.keys(body).length) {
       const result = await apiPatch<PatchResult>('/api/config', body);
       if (result?.status === false) throw new Error('rejected');
     }
-    // EA-H033-R-03 (1): read the host's apps again right before sending, so an existing app keeps its current values
-    // for every field the file does not set (merged, not reset to the server default).
-    const current = pendingAppRecords.value.length ? appsFrom(await apiGet<unknown>('/api/apps')) : [];
     for (const app of pendingAppRecords.value) {
       const saved = await apiPost<{ status?: boolean }>('/api/apps', importAppPayload(app, current));
       if (saved?.status === false) throw new Error('rejected');

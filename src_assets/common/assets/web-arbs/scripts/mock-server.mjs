@@ -116,7 +116,7 @@ function restorable(apps) {
 }
 
 const LOG = [
-  '[2026-11-25 10:00:00.001]: Info: ARBS-H 0.3.3 (based on Vibepollo 2.18.9)',
+  '[2026-11-25 10:00:00.001]: Info: ARBS-H 0.3.4 (based on Vibepollo 2.18.9)',
   '[2026-11-25 10:00:00.120]: Info: Gamepad: usbip_ds5 (DualSense)',
   '[2026-11-25 10:00:01.500]: Warning: Display helper: snapshot missing',
   '[2026-11-25 10:00:02.010]: Info: Configuration UI available at [https://localhost:47990]',
@@ -204,7 +204,7 @@ const server = createServer(async (req, res) => {
   if (p === '/api/metadata')
     return json(res, {
       status: true,
-      version: '0.3.3',
+      version: '0.3.4',
       platform: 'windows',
       architecture: 'x86_64',
       branch: 'arbs-h',
@@ -262,7 +262,7 @@ const server = createServer(async (req, res) => {
   }
   if (p === '/api/config' && m === 'GET') {
     if (state.configReadFail) return json(res, { status: false, error: 'mock: config read fails' }, 500);
-    return json(res, { status: true, platform: 'windows', version: '0.3.3', ...state.config });
+    return json(res, { status: true, platform: 'windows', version: '0.3.4', ...state.config });
   }
   if (p === '/api/config' && m === 'PATCH') {
     const patch = await body(req);

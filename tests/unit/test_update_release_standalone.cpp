@@ -104,6 +104,10 @@ void arbs_h_windows_asset_checks() {
   assert(release_selection::windows_setup_asset("0.3.3") == "arbs-h-0.3.3-setup.exe");
   assert(release_selection::select(json::array({with_asset("v0.3.3", "arbs-h-0.3.3-setup.exe")}), "0.3.2", false)["tag_name"] == "v0.3.3");
   assert(release_selection::select(json::array({with_asset("v0.3.3", "arbs-h-0.3.3-setup.exe")}), "0.3.3", false).is_null());
+  // ARBS-H 0.3.4 (H034): an installed 0.3.3 is offered v0.3.4 (arbs-h-0.3.4-setup.exe); 0.3.4 itself is not.
+  assert(release_selection::windows_setup_asset("0.3.4") == "arbs-h-0.3.4-setup.exe");
+  assert(release_selection::select(json::array({with_asset("v0.3.4", "arbs-h-0.3.4-setup.exe")}), "0.3.3", false)["tag_name"] == "v0.3.4");
+  assert(release_selection::select(json::array({with_asset("v0.3.4", "arbs-h-0.3.4-setup.exe")}), "0.3.4", false).is_null());
   // A Vibepollo 2.20.0 release (higher version number) must never be offered to ARBS-H 0.1.0.
   assert(release_selection::select(json::array({with_asset("v2.20.0", "VibepolloSetup.exe")}), "0.1.0", true).is_null());
 }

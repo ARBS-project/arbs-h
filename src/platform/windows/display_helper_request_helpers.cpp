@@ -27,8 +27,11 @@
 
   #include <algorithm>
   #include <boost/algorithm/string/predicate.hpp>
+  #include <chrono>
   #include <display_device/json.h>
   #include <limits>
+  #include <string>
+  #include <thread>
   #include <type_traits>
 
 namespace display_helper_integration::helpers {
@@ -957,6 +960,80 @@ namespace display_helper_integration::helpers {
     monitor_helper.configure(builder);
 
     return builder.build();
+  }
+
+  void report_applied_virtual_display_mode(const DisplayApplyRequest &request) {
+    const auto &overrides = request.session_overrides;
+    const std::string target_device_id = overrides.device_id_override.value_or(std::string {});
+    VDISPLAY::policy::applied_mode_input_t input {
+      .virtual_display_request = overrides.virtual_display_override.value_or(false),
+      .target_device_id = target_device_id,
+    };
+    if (overrides.width_override && overrides.height_override && *overrides.width_override > 0 && *overrides.height_override > 0) {
+      input.requested = VDISPLAY::policy::display_mode_size_t {
+        static_cast<std::uint32_t>(*overrides.width_override),
+        static_cast<std::uint32_t>(*overrides.height_override),
+      };
+    }
+    if (VDISPLAY::policy::check_applied_virtual_mode(input) == VDISPLAY::policy::applied_mode_check_e::not_checked) {
+      return;
+    }
+
+    // Windows may publish the new mode a moment after the helper answered: look again a few times (<= 0.5 s),
+    // only while the result is not "matches". Reading only (enumeration), no display change here.
+    constexpr int kChecks = 6;
+    constexpr auto kRecheckDelay = std::chrono::milliseconds(100);
+    auto check = VDISPLAY::policy::applied_mode_check_e::not_checked;
+    for (int attempt = 0; attempt < kChecks; ++attempt) {
+      if (attempt > 0) {
+        std::this_thread::sleep_for(kRecheckDelay);
+      }
+      input.target_is_virtual = VDISPLAY::is_any_managed_virtual_display_output(target_device_id);
+      input.actual.reset();
+      if (const auto devices = platf::display_helper::Coordinator::instance().enumerate_devices(display_device::DeviceEnumerationDetail::Minimal)) {
+        for (const auto &device : *devices) {
+          if (!device.m_device_id.empty() && boost::iequals(device.m_device_id, target_device_id)) {
+            if (device.m_info) {
+              input.actual = VDISPLAY::policy::display_mode_size_t {
+                device.m_info->m_resolution.m_width,
+                device.m_info->m_resolution.m_height,
+              };
+            }
+            break;
+          }
+        }
+      }
+      check = VDISPLAY::policy::check_applied_virtual_mode(input);
+      if (check == VDISPLAY::policy::applied_mode_check_e::matches ||
+          check == VDISPLAY::policy::applied_mode_check_e::target_not_virtual) {
+        break;
+      }
+    }
+
+    const auto reaction = VDISPLAY::policy::applied_mode_reaction(check);
+    const auto requested_text = std::to_string(input.requested->first) + "x" + std::to_string(input.requested->second);
+    switch (check) {
+      case VDISPLAY::policy::applied_mode_check_e::matches:
+        BOOST_LOG(info) << "Display helper: virtual display is in the requested mode " << requested_text << '.';
+        break;
+      case VDISPLAY::policy::applied_mode_check_e::differs:
+        BOOST_LOG(warning) << "Display helper: virtual display mode is " << input.actual->first << 'x' << input.actual->second
+                           << " after the display settings, requested " << requested_text
+                           << " (diagnostics only; the display is kept).";
+        break;
+      case VDISPLAY::policy::applied_mode_check_e::target_missing:
+        BOOST_LOG(warning) << "Display helper: virtual display target has no mode right now; requested " << requested_text
+                           << " could not be checked.";
+        break;
+      case VDISPLAY::policy::applied_mode_check_e::target_not_virtual:
+        BOOST_LOG(error) << "Display helper: the display settings target is not a virtual display; the mode check is skipped.";
+        break;
+      case VDISPLAY::policy::applied_mode_check_e::not_checked:
+        break;
+    }
+    if (reaction.mark_attempt_mode_differs) {
+      arbs::attempt::last().set_virtual_display(arbs::attempt::virtual_display_e::mode_differs);
+    }
   }
 }  // namespace display_helper_integration::helpers
 

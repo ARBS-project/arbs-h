@@ -287,6 +287,8 @@ export function settingChanges(config: Record<string, unknown>, backup: ParsedBa
 
 export interface AppChange {
   name: string;
+  /** uuid in the file ('' = none): an "update" must still find this app when it is applied (H034 D5). */
+  uuid: string;
   action: 'add' | 'update';
   /** Every field the file sets, word for word (commands marked). */
   fields: AppField[];
@@ -347,12 +349,33 @@ export function appChanges(current: Record<string, unknown>[], apps: BackupApp[]
     const existing = findApp(current, app.uuid);
     return {
       name: typeof app.name === 'string' ? app.name : '',
+      uuid: typeof app.uuid === 'string' ? app.uuid : '',
       action: existing ? 'update' : 'add',
       fields: appFields(app),
       kept: keptFields(existing, app),
       elevated: app.elevated === true || app.elevated === 'true',
     };
   });
+}
+
+/**
+ * ARBS-H 0.3.4 (H034 D5, H033 verification observation): the host's apps read again right before "적용".
+ * The answer must carry an apps list, and every app the preview showed as "update" must still be in it; otherwise
+ * null = send nothing (an update would become a fresh record and reset the fields the file does not set).
+ */
+export function appsForApply(payload: unknown, changes: AppChange[]): Record<string, unknown>[] | null {
+  const hasList =
+    Array.isArray(payload) ||
+    Boolean(payload && typeof payload === 'object' && Array.isArray((payload as { apps?: unknown }).apps));
+  if (!hasList) return null;
+  const list = Array.isArray(payload) ? payload : (payload as { apps: unknown[] }).apps;
+  const current = list.filter(
+    (a): a is Record<string, unknown> => Boolean(a && typeof a === 'object' && !Array.isArray(a)),
+  );
+  for (const change of changes) {
+    if (change.action === 'update' && !findApp(current, change.uuid)) return null;
+  }
+  return current;
 }
 
 /** PATCH /api/config body: only the changed, allowed keys. */

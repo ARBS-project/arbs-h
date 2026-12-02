@@ -62,3 +62,28 @@ TEST(DisplayHelperRequestPolicy, PartialEmptyOrCaseOnlyPhysicalEnumerationKeepsS
   EXPECT_FALSE(policy::physical_topology_extends_baseline(baseline, {{"secondary"}}));
   EXPECT_TRUE(policy::physical_topology_extends_baseline(baseline, {{"NEW_A", "NEW_B", "new_a"}}));
 }
+
+// ARBS-H 0.3.4 (H034 G3, kept): a virtual display APPLY without a target id is never sent (it could land on a
+// physical display); with the target it is sent, whatever mode the virtual display has now.
+TEST(DisplayHelperRequestPolicy, H034VirtualDisplayWithoutTargetIsNeverDispatched) {
+  for (const auto option : {policy::ConfigurationOption::EnsureActive, policy::ConfigurationOption::EnsureOnlyDisplay, policy::ConfigurationOption::VerifyOnly}) {
+    const auto empty = policy::evaluate({
+      .configuration_option = option,
+      .layout = policy::VirtualDisplayLayout::Exclusive,
+      .virtual_display = true,
+      .target_device_id = "",
+      .topology_snapshot = {{"physical"}},
+    });
+    EXPECT_FALSE(empty.dispatch);
+    EXPECT_FALSE(empty.device_preparation.has_value());
+    EXPECT_TRUE(empty.topology.empty());
+    const auto bound = policy::evaluate({
+      .configuration_option = option,
+      .layout = policy::VirtualDisplayLayout::Exclusive,
+      .virtual_display = true,
+      .target_device_id = "{odin-device}",
+      .topology_snapshot = {{"physical"}},
+    });
+    EXPECT_TRUE(bound.dispatch);
+  }
+}

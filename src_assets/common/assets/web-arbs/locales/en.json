@@ -800,6 +800,7 @@
     "audio_missing": "UDP {port} (audio) is not coming in. Check the router rule.",
     "display_differs": "The client asked for {requested}, but {capture} was sent.",
     "display_skipped": "The virtual display was not ready, so the display settings were skipped and the existing display was sent as it is.",
+    "display_mode_differs": "The virtual display was found and set, but it is still not at the requested resolution after that. The virtual display was kept.",
     "open_remote": "Open the remote access guide",
     "ports_title": "Ports the server received in the last connection attempt",
     "ports_lead": "Shows only what ARBS-H itself received (no outside site is asked). Check the router rule or the firewall for a port that shows \"not received\".",
@@ -852,6 +853,7 @@
     "cancel": "Cancel",
     "applied": "The backup was applied.",
     "apply_failed": "Could not apply. Some values may have changed; check the pages again.",
+    "apps_reread_failed": "Could not apply. The app list of this PC could not be read again (or an app in the preview is gone), so nothing was changed. Open the file again.",
     "field_command": "a command run on this PC",
     "ignored_app": "App fields not loaded: {fields}",
     "app_kept_fields": "These fields of the same app on this PC keep their current values (not changed): {fields}"

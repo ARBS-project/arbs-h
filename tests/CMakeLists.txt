@@ -1898,6 +1898,8 @@ if(WIN32)
         INCLUDE_DIRECTORIES "${SUNSHINE_LIBVIRTUALGAMEPAD_INCLUDE_DIR}"
         LINK_LIBRARIES sunshine_test_moonlight_headers Boost::process nlohmann_json::nlohmann_json)
     sunshine_register_component(NAME test_component_virtual_display_cleanup_policy TEST_SOURCE unit/test_virtual_display_cleanup_policy.cpp)
+    # ARBS-H 0.3.4 (H034): SudoVDA identity without the mode condition, mode check after APPLY, reopen re-arms the watchdog ping
+    sunshine_register_component(NAME test_component_virtual_display_identity_policy TEST_SOURCE unit/test_virtual_display_identity_policy.cpp)
     sunshine_register_component(NAME test_component_lossless_scaling_policy TEST_SOURCE unit/test_lossless_scaling.cpp
         PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/tools/playnite_launcher/lossless_scaling_policy.cpp")
 endif()

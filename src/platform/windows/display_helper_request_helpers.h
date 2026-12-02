@@ -105,4 +105,11 @@ namespace display_helper_integration::helpers {
     const std::optional<DisplayTopologyDefinition> &base_topology
   );
 
+  /**
+   * @brief ARBS-H 0.3.4 (H034 D3): after the session APPLY, compare the mode of the virtual display target with the
+   * requested one. Diagnostics only (log line + last connection attempt): nothing is removed, retried or applied to a
+   * physical display. Does nothing for a request without a virtual display target or without a requested resolution.
+   */
+  void report_applied_virtual_display_mode(const DisplayApplyRequest &request);
+
 }  // namespace display_helper_integration::helpers

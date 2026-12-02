@@ -5,7 +5,9 @@
 
 export type AttemptRole = 'https' | 'http' | 'rtsp' | 'video' | 'control' | 'audio';
 export type AttemptSource = 'lan' | 'cgnat' | 'outside' | 'unknown';
-export type VirtualDisplayState = 'ready' | 'skipped' | 'unknown';
+// 0.3.4 (H034 D3): 'mode_differs' = the virtual display was found and set, but its mode after that is not the request.
+export type VirtualDisplayState = 'ready' | 'skipped' | 'mode_differs' | 'unknown';
+const VIRTUAL_DISPLAY_STATES: readonly VirtualDisplayState[] = ['ready', 'skipped', 'mode_differs'];
 
 export interface AttemptPort {
   role: AttemptRole;
@@ -67,7 +69,9 @@ export function readAttempt(diagnostics: unknown): LastAttempt | null {
     audioPort: int(r.audio_port),
     requested: mode(display.requested, true),
     capture: mode(display.capture, false),
-    virtualDisplay: display.virtual_display === 'ready' || display.virtual_display === 'skipped' ? display.virtual_display : 'unknown',
+    virtualDisplay: VIRTUAL_DISPLAY_STATES.includes(display.virtual_display as VirtualDisplayState)
+      ? (display.virtual_display as VirtualDisplayState)
+      : 'unknown',
     displayDiffers: display.differs === true,
   };
 }

@@ -185,3 +185,21 @@ TEST(ArbsConnectionAttempt, RequestedAndCapturedSize) {
   EXPECT_FALSE(at::display_differs(store.set_capture(1920, 1080)));
   EXPECT_TRUE(at::display_differs(store.set_capture(1280, 720)));
 }
+
+// ARBS-H 0.3.4 (H034 D3): virtual display found and set, but its mode after the APPLY is not the requested one.
+TEST(ArbsConnectionAttempt, H034VirtualDisplayModeDiffers) {
+  at::store_t store;
+  store.begin(at::source_e::lan, 1920, 1080, 60, t0);
+  store.set_virtual_display(at::virtual_display_e::ready);
+  store.set_virtual_display(at::virtual_display_e::mode_differs);
+  auto state = store.get();
+  EXPECT_TRUE(at::display_differs(state)) << "shown even before the capture size is known";
+  EXPECT_EQ(at::to_string(at::virtual_display_e::mode_differs), "mode_differs");
+  state = store.set_capture(1280, 720);
+  const auto line = at::display_log(state);
+  EXPECT_NE(line.find("its mode was not the requested one"), std::string::npos);
+  EXPECT_EQ(line.find("not ready"), std::string::npos);
+  const auto json = arbs::netdiag::attempt_json(state, 45989, t0 + 1s);
+  EXPECT_EQ(json["display"]["virtual_display"], "mode_differs");
+  EXPECT_EQ(json["display"]["differs"], true);
+}

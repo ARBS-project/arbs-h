@@ -7,8 +7,10 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace VDISPLAY::policy {
   inline constexpr std::string_view ensure_display_stable_id = "sunshine-ensure";
@@ -546,5 +548,278 @@ namespace VDISPLAY::policy {
     const bool transport_responsive
   ) noexcept {
     return !transport_valid || !transport_responsive;
+  }
+  // ---------------------------------------------------------------------------------------------------------------
+  // ARBS-H 0.3.4 (H034 D1, docs/analysis/H034.md 3-4): reopening the SudoVDA driver handle re-arms the watchdog.
+  // Closing the handle (closeVDisplayDevice) stops the single process-wide ping thread. The create retry and the
+  // remove "handle became invalid" paths used to reopen without starting it again, so every display made after the
+  // first retry lost its ping and the driver removed it 2-3 s later. Every reopen now goes through the same steps as
+  // the recovery path: open -> restart ping with the saved watchdog callback -> feeding on again.
+  enum class driver_reopen_path_e : std::uint8_t {
+    create_retry,  ///< create_virtual_display_with_stop: a creation attempt failed or the display vanished
+    remove_invalid_handle,  ///< remove_virtual_display_impl: the driver reported ERROR_INVALID_HANDLE
+    recovery,  ///< attempt_virtual_display_recovery: reopen a stale handle (an open healthy handle is kept)
+  };
+
+  struct driver_reopen_plan_t {
+    bool close_first = false;  ///< close the current handle (stops the ping thread)
+    bool ensure_ready_first = false;  ///< ensure_driver_is_ready before opening
+    bool abortable = false;  ///< the caller's abort predicate is checked between the steps
+    bool always_feed_after = false;  ///< feeding on after the reopen (otherwise: as it was before the close)
+  };
+
+  constexpr driver_reopen_plan_t driver_reopen_plan(const driver_reopen_path_e path) noexcept {
+    switch (path) {
+      case driver_reopen_path_e::create_retry:
+        return {.close_first = true, .ensure_ready_first = true, .abortable = false, .always_feed_after = false};
+      case driver_reopen_path_e::remove_invalid_handle:
+        return {.close_first = true, .ensure_ready_first = false, .abortable = false, .always_feed_after = false};
+      case driver_reopen_path_e::recovery:
+        break;
+    }
+    return {.close_first = false, .ensure_ready_first = true, .abortable = true, .always_feed_after = true};
+  }
+
+  /// The driver operations of one reopen (the production ones in virtual_display_sudovda.cpp, fakes in the tests).
+  struct driver_reopen_ops_t {
+    std::function<bool()> feeding_enabled;  ///< watchdog feeding requested right now
+    std::function<void()> close;
+    std::function<bool()> ensure_ready;
+    std::function<bool()> open;  ///< true = DRIVER_STATUS::OK
+    std::function<bool()> aborted;  ///< empty = never (used only by abortable plans)
+    std::function<bool()> has_watchdog_callback;  ///< a callback was saved by the first startPingThread
+    std::function<bool()> start_ping;  ///< stops the old ping thread, duplicates the new handle, starts a new one
+    std::function<void()> enable_feeding;
+  };
+
+  enum class driver_reopen_result_e : std::uint8_t {
+    aborted,
+    driver_not_ready,
+    open_failed,
+    ping_restarted,
+    ping_restart_failed,  ///< handle open, ping could not start (logged; the caller continues like recovery does)
+    no_watchdog_callback,  ///< handle open, the driver was never armed (no startPingThread yet): nothing to restart
+  };
+
+  constexpr bool driver_reopened(const driver_reopen_result_e result) noexcept {
+    return result == driver_reopen_result_e::ping_restarted ||
+           result == driver_reopen_result_e::ping_restart_failed ||
+           result == driver_reopen_result_e::no_watchdog_callback;
+  }
+
+  inline driver_reopen_result_e reopen_driver_and_rearm_watchdog(
+    const driver_reopen_plan_t &plan,
+    const driver_reopen_ops_t &ops
+  ) {
+    const auto aborted = [&]() {
+      return plan.abortable && ops.aborted && ops.aborted();
+    };
+    const bool was_feeding = ops.feeding_enabled && ops.feeding_enabled();
+    if (plan.close_first && ops.close) {
+      ops.close();
+    }
+    if (plan.ensure_ready_first && ops.ensure_ready && !ops.ensure_ready()) {
+      return driver_reopen_result_e::driver_not_ready;
+    }
+    if (aborted()) {
+      return driver_reopen_result_e::aborted;
+    }
+    if (!ops.open || !ops.open()) {
+      return driver_reopen_result_e::open_failed;
+    }
+    if (aborted()) {
+      return driver_reopen_result_e::aborted;
+    }
+    auto result = driver_reopen_result_e::no_watchdog_callback;
+    if (ops.has_watchdog_callback && ops.has_watchdog_callback()) {
+      result = ops.start_ping && ops.start_ping() ? driver_reopen_result_e::ping_restarted : driver_reopen_result_e::ping_restart_failed;
+    }
+    if (aborted()) {
+      return driver_reopen_result_e::aborted;
+    }
+    if ((plan.always_feed_after || was_feeding) && ops.enable_feeding) {
+      ops.enable_feeding();
+    }
+    return result;
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // ARBS-H 0.3.4 (H034 D2): the identity of a SudoVDA display is the device bound to the AddVirtualDisplay output
+  // (adapter LUID + target id -> monitor device path, or the GDI name when Windows has no path yet), or the exact
+  // device id remembered for the client GUID on reuse. The current mode is NOT part of the identity: Windows keeps
+  // the last mode per monitor (EDID), so a client that first came at 1280x720 shows up at 1280x720 when it later asks
+  // for 1920x1080. The mode is returned so the display helper APPLY (which carries the requested resolution and
+  // refresh) can change it. Protection kept: virtual devices only (G1), one bound device or failure (G2).
+  struct identity_candidate_t {
+    bool is_virtual = false;  ///< G1: the SudoVDA EDID / path check of the backend
+    std::string device_id;
+    std::string monitor_device_path;
+    std::string display_name;  ///< normalized GDI name; empty while the target is not active
+    bool has_mode = false;  ///< Windows reported the current mode (the target is active)
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+  };
+
+  enum class identity_selection_e : std::uint8_t {
+    not_found,  ///< no bound device yet (keep waiting)
+    inactive,  ///< the bound device exists but is not active / has no GDI name yet (keep waiting)
+    found,
+    ambiguous,  ///< two different devices are bound to the same output: fail closed
+  };
+
+  struct identity_selection_t {
+    identity_selection_e outcome = identity_selection_e::not_found;
+    std::size_t index = 0;  ///< into the candidates, valid for found / inactive
+    std::uint32_t current_width = 0;
+    std::uint32_t current_height = 0;
+
+    /// True when the found device is not in the requested mode yet (the APPLY changes it).
+    constexpr bool mode_apply_needed(const std::uint32_t requested_width, const std::uint32_t requested_height) const noexcept {
+      return outcome == identity_selection_e::found &&
+             (current_width != requested_width || current_height != requested_height);
+    }
+  };
+
+  namespace detail {
+    inline identity_selection_t finish_identity_selection(
+      const std::span<const identity_candidate_t> candidates,
+      const std::optional<std::size_t> match
+    ) {
+      identity_selection_t selection;
+      if (!match) {
+        return selection;
+      }
+      const auto &device = candidates[*match];
+      selection.index = *match;
+      if (!device.has_mode || device.display_name.empty()) {
+        selection.outcome = identity_selection_e::inactive;
+        return selection;
+      }
+      selection.outcome = identity_selection_e::found;
+      selection.current_width = device.width;
+      selection.current_height = device.height;
+      return selection;
+    }
+  }  // namespace detail
+
+  /// New display: the device bound to the AddVirtualDisplay output. `gdi_names` are normalized and used only when
+  /// Windows has no monitor path for the output yet.
+  inline identity_selection_t select_output_bound_identity(
+    const std::span<const identity_candidate_t> candidates,
+    const std::optional<std::string_view> monitor_path,
+    const std::span<const std::string> gdi_names
+  ) {
+    std::optional<std::size_t> match;
+    for (std::size_t index = 0; index < candidates.size(); ++index) {
+      const auto &device = candidates[index];
+      if (!device.is_virtual || device.device_id.empty()) {
+        continue;
+      }
+      const bool monitor_path_matches =
+        monitor_path && !monitor_path->empty() && !device.monitor_device_path.empty() &&
+        equals_ascii_ci(device.monitor_device_path, *monitor_path);
+      bool gdi_name_matches = false;
+      if (!monitor_path && !device.display_name.empty()) {
+        for (const auto &name : gdi_names) {
+          if (name == device.display_name) {
+            gdi_name_matches = true;
+            break;
+          }
+        }
+      }
+      if (!monitor_path_matches && !gdi_name_matches) {
+        continue;
+      }
+      if (match && !equals_ascii_ci(candidates[*match].device_id, device.device_id)) {
+        return {.outcome = identity_selection_e::ambiguous};
+      }
+      match = index;
+    }
+    return detail::finish_identity_selection(candidates, match);
+  }
+
+  /// Reuse: the exact device id remembered for this client GUID. Two devices with that id = ambiguous.
+  inline identity_selection_t select_exact_device_identity(
+    const std::span<const identity_candidate_t> candidates,
+    const std::string_view expected_device_id
+  ) {
+    if (expected_device_id.empty()) {
+      return {};
+    }
+    std::optional<std::size_t> match;
+    for (std::size_t index = 0; index < candidates.size(); ++index) {
+      const auto &device = candidates[index];
+      if (!device.is_virtual || device.device_id.empty() || !equals_ascii_ci(device.device_id, expected_device_id)) {
+        continue;
+      }
+      if (match) {
+        return {.outcome = identity_selection_e::ambiguous};
+      }
+      match = index;
+    }
+    return detail::finish_identity_selection(candidates, match);
+  }
+
+  /// G5: a display this call created whose identity could not be proven is removed again (only that GUID).
+  constexpr bool rollback_created_display_after_identity_wait(const bool identity_found) noexcept {
+    return !identity_found;
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // ARBS-H 0.3.4 (H034 D3): after the session APPLY, compare the mode of the virtual target with the request.
+  // Diagnostics only: a difference is logged and shown in the last connection attempt. Nothing is removed, retried
+  // or redirected to a physical display (S2), and a target that is not a virtual display is reported, never used (S1).
+  using display_mode_size_t = std::pair<std::uint32_t, std::uint32_t>;
+
+  struct applied_mode_input_t {
+    bool virtual_display_request = false;  ///< the APPLY targeted the session's virtual display
+    std::string_view target_device_id;
+    std::optional<bool> target_is_virtual;  ///< nullopt = could not tell
+    std::optional<display_mode_size_t> requested;  ///< nullopt = resolution change disabled
+    std::optional<display_mode_size_t> actual;  ///< nullopt = target not found / no mode
+  };
+
+  enum class applied_mode_check_e : std::uint8_t {
+    not_checked,  ///< not a virtual display APPLY, no target, or no requested resolution
+    target_not_virtual,  ///< S1: the target is not a virtual display (report only)
+    target_missing,  ///< the target is gone or has no mode right now
+    matches,
+    differs,
+  };
+
+  constexpr applied_mode_check_e check_applied_virtual_mode(const applied_mode_input_t &input) noexcept {
+    if (!input.virtual_display_request || input.target_device_id.empty() || !input.requested) {
+      return applied_mode_check_e::not_checked;
+    }
+    if (input.target_is_virtual && !*input.target_is_virtual) {
+      return applied_mode_check_e::target_not_virtual;
+    }
+    if (!input.actual) {
+      return applied_mode_check_e::target_missing;
+    }
+    return *input.actual == *input.requested ? applied_mode_check_e::matches : applied_mode_check_e::differs;
+  }
+
+  /// What the host does with the result: log and diagnostics only (no remove, no retry, no physical fallback).
+  struct applied_mode_reaction_t {
+    bool log_warning = false;
+    bool mark_attempt_mode_differs = false;
+    bool remove_display = false;
+    bool retry_creation = false;
+    bool fall_back_to_physical = false;
+  };
+
+  constexpr applied_mode_reaction_t applied_mode_reaction(const applied_mode_check_e check) noexcept {
+    switch (check) {
+      case applied_mode_check_e::differs:
+        return {.log_warning = true, .mark_attempt_mode_differs = true};
+      case applied_mode_check_e::target_not_virtual:
+      case applied_mode_check_e::target_missing:
+        return {.log_warning = true};
+      case applied_mode_check_e::not_checked:
+      case applied_mode_check_e::matches:
+        break;
+    }
+    return {};
   }
 }  // namespace VDISPLAY::policy

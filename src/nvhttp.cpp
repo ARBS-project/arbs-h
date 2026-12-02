@@ -5731,6 +5731,8 @@ launch_session->exact_target_hold.reset();
           if (!applied) {
             BOOST_LOG(warning) << "Display helper: display setup did not complete; continuing stream startup with the existing display.";
           }
+          // ARBS-H 0.3.4 (H034 D3): is the virtual display in the requested mode now? Log + last attempt only.
+          display_helper_integration::helpers::report_applied_virtual_display_mode(*request);
         }
 
         // Apply a per-client HDR profile to physical displays (virtual displays are handled at creation time).
@@ -6546,6 +6548,8 @@ launch_session->exact_target_hold.reset();
           if (!applied) {
             BOOST_LOG(warning) << "Display helper: display setup did not complete; continuing stream resume with the existing display.";
           }
+          // ARBS-H 0.3.4 (H034 D3): is the virtual display in the requested mode now? Log + last attempt only.
+          display_helper_integration::helpers::report_applied_virtual_display_mode(*request);
         }
 
         // Apply a per-client HDR profile to physical displays (virtual displays are handled at creation time).

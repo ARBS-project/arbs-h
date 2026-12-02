@@ -315,6 +315,7 @@ onMounted(() => {
         <div v-if="attemptNotes.includes('display')" class="banner banner--warn" role="status" data-attempt-display>
           <p>{{ t('attempt.display_differs', { requested: modeText(attempt.requested) || t('common.unknown'), capture: modeText(attempt.capture) || t('common.unknown') }) }}</p>
           <p v-if="attempt.virtualDisplay === 'skipped'" class="muted">{{ t('attempt.display_skipped') }}</p>
+          <p v-else-if="attempt.virtualDisplay === 'mode_differs'" class="muted" data-attempt-mode-differs>{{ t('attempt.display_mode_differs') }}</p>
         </div>
         <RouterLink class="button button--ghost" to="/remote">{{ t('attempt.open_remote') }}</RouterLink>
       </section>
